@@ -34,7 +34,7 @@ _ORDINARY_M_SCOPE_PATH = "saas/governance/ordinary-m-native-0142-source-scope.js
 _ORDINARY_M_SCOPE_SHA256 = "ad0ace4fc2b789431df2b589f8c6f6d3928cdf7ded6213b1a16b9eb695e5cecc"
 _UPGRADE024_APPROVAL = "upgrade_024_finite_approval"
 _UPGRADE024_SCOPE_PATH = "saas/governance/upgrade-024-source-scope.json"
-_UPGRADE024_SCOPE_SHA256 = "9cb058456a89729178cc73b0e41d132f6e7dd9b47ef76206509b85ab41f75aef"
+_UPGRADE024_SCOPE_SHA256 = "d7356ed629f4fb022df0a9c9eb463c4965fd62da397c168baefd10212026f541"
 
 
 def _manifest_controls_sha256(manifest: dict[str, Any]) -> str:

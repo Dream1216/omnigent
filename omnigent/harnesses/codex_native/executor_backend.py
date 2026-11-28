@@ -85,9 +85,14 @@ async def _probe(binary: Path, argument: str, env: dict[str, str]) -> bytes:
     _proc.remember_process_group(process)
     try:
         assert process.stdout is not None
-        output = await asyncio.wait_for(process.stdout.read(65537), 5)
+        try:
+            output = await asyncio.wait_for(process.stdout.readexactly(65537), 5)
+        except asyncio.IncompleteReadError as error:
+            output = error.partial
+        if len(output) > 65536:
+            raise OSError("Qualified executor capability probe failed")
         await asyncio.wait_for(process.wait(), 5)
-        if process.returncode or len(output) > 65536:
+        if process.returncode:
             raise OSError("Qualified executor capability probe failed")
         return output
     finally:

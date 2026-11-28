@@ -7,6 +7,7 @@ import base64
 import contextlib
 import json
 import socket
+import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
@@ -22,6 +23,57 @@ from omnigent.harnesses.codex_native.executor_bwrap import required_bwrap_argv
 from omnigent.harnesses.codex_native.executor_policy import SessionExecutionPolicy
 from omnigent.inner.sandbox import SandboxPolicy
 from omnigent.runner.session_channels import SessionRelayChannel
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tail", "exit_code", "error"),
+    [(1460, 0, None), (61440, 0, None), (61441, 0, OSError), (1460, 1, OSError)],
+)
+async def test_capability_probe_reads_delayed_output_to_bounded_eof(
+    tmp_path: Path, tail: int, exit_code: int, error: type[Exception] | None
+) -> None:
+    from omnigent.harnesses.codex_native.executor_backend import _probe
+
+    script = tmp_path / "help.py"
+    script.write_text(
+        "import os, time\n"
+        "os.write(1, b'x' * 4096)\n"
+        "time.sleep(0.05)\n"
+        f"os.write(1, b'y' * {tail - 7} + b'--perms')\n"
+        f"raise SystemExit({exit_code})\n"
+    )
+    if error:
+        with pytest.raises(error, match="capability probe failed"):
+            await _probe(Path(sys.executable), str(script), {})
+    else:
+        output = await _probe(Path(sys.executable), str(script), {})
+        assert len(output) == 4096 + tail
+        assert output.endswith(b"--perms")
+
+
+@pytest.mark.asyncio
+async def test_capability_probe_timeout_cleans_up_nonclosing_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.harnesses.codex_native.executor_backend import _probe
+
+    script = tmp_path / "help.py"
+    script.write_text("import os, time\nos.write(1, b'partial')\ntime.sleep(60)\n")
+    spawn = asyncio.create_subprocess_exec
+    children = []
+
+    async def capture_child(*args, **kwargs):
+        child = await spawn(*args, **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", capture_child)
+    with pytest.raises(TimeoutError):
+        await _probe(Path(sys.executable), str(script), {})
+    assert len(children) == 1
+    await asyncio.wait_for(children[0].wait(), 2)
+    assert children[0].returncode != 0
 
 
 @pytest.fixture

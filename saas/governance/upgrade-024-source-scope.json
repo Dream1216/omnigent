@@ -19,12 +19,23 @@
       "changed_test_paths": [
         "tests/harnesses/codex_native/test_executor_backend.py"
       ]
+    },
+    "native_cli_probe_read_fix": {
+      "request_sha256": "54dc37820630b4093f8586581f36a02264f04f4fa312febd0b23f043cc9d0283",
+      "scope": "Minimal correction of native CLI startup capability output truncation found during the authorized real-tool acceptance; original output limit, deadlines, feature checks and isolation retained.",
+      "prior_scope_sha256": "9cb058456a89729178cc73b0e41d132f6e7dd9b47ef76206509b85ab41f75aef",
+      "changed_runtime_paths": [
+        "omnigent/harnesses/codex_native/executor_backend.py"
+      ],
+      "changed_test_paths": [
+        "tests/harnesses/codex_native/test_executor_backend.py"
+      ]
     }
   },
   "budgets": {
     "max_active_patches": 9,
     "max_direct_upstream_files": 287,
-    "max_upstream_net_added_loc": 14652,
+    "max_upstream_net_added_loc": 14709,
     "min_isolated_custom_code_ratio": 0.85
   },
   "manifest_controls_sha256": {
@@ -289,8 +300,8 @@
     },
     {
       "path": "omnigent/harnesses/codex_native/executor_backend.py",
-      "bytes": 40097,
-      "sha256": "c045c67eb25132653ca19057ad0990d38def59e8af432a2efbd7cdc235a4d2b4"
+      "bytes": 40290,
+      "sha256": "953b4acc3dacb4336e7e4b20132c5573f6e605a7f0a5d558d925fd9f5d92ffc5"
     },
     {
       "path": "omnigent/harnesses/codex_native/executor_bwrap.py",
@@ -904,8 +915,8 @@
     },
     {
       "path": "tests/harnesses/codex_native/test_executor_backend.py",
-      "bytes": 38491,
-      "sha256": "a75a383ec78444f721d75b6bab9897d0ce84cf10ad460e2ee9a36c6bdef098a6"
+      "bytes": 40310,
+      "sha256": "d99b6a60356ac6b6a96ebcb2a9855c19eada56ec44ac514668b083a3cf9f43e4"
     },
     {
       "path": "tests/harnesses/codex_native/test_executor_transport.py",
