@@ -1,0 +1,15 @@
+{
+  "version": "go1.26.11",
+  "stable": true,
+  "files": [
+    {
+      "filename": "go1.26.11.linux-amd64.tar.gz",
+      "os": "linux",
+      "arch": "amd64",
+      "version": "go1.26.11",
+      "sha256": "9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec",
+      "size": 66999944,
+      "kind": "archive"
+    }
+  ]
+}

@@ -1,4 +1,15 @@
-diff --git a/util/rootless/specconv/specconv_linux.go b/util/rootless/specconv/specconv_linux.go
+--- a/go.mod
++++ b/go.mod
+@@ -53 +53 @@
+-	github.com/moby/go-archive v0.2.0
++	github.com/moby/go-archive v0.3.0
+--- a/go.sum
++++ b/go.sum
+@@ -371,2 +371,2 @@
+-github.com/moby/go-archive v0.2.0 h1:zg5QDUM2mi0JIM9fdQZWC7U8+2ZfixfTYoHL7rWUcP8=
+-github.com/moby/go-archive v0.2.0/go.mod h1:mNeivT14o8xU+5q1YnNrkQVpK+dnNe/K6fHqnTg4qPU=
++github.com/moby/go-archive v0.3.0 h1:nos4BtzzUIqB406BgQnWGMI4qib9BZ8XUHU+ucv/n1c=
++github.com/moby/go-archive v0.3.0/go.mod h1:Npdv43fFqlhZW7Xo8fbm3ZMYFvAGNviUPqX21VERbcE=
 --- a/util/rootless/specconv/specconv_linux.go
 +++ b/util/rootless/specconv/specconv_linux.go
 @@ -3,0 +4,3 @@
@@ -8,21 +19,21 @@ diff --git a/util/rootless/specconv/specconv_linux.go b/util/rootless/specconv/s
 @@ -4,0 +8,2 @@
 +
 +	"github.com/moby/sys/user"
-@@ -14,0 +20,13 @@
+@@ -18,0 +24,13 @@
 +	if os.Geteuid() == 0 && os.Getegid() == 0 {
 +		uidMap, err := user.CurrentProcessUIDMap()
 +		if err != nil {
-+			return fmt.Errorf("read rootless UID map: %w", err)
++			return nil, fmt.Errorf("read rootless UID map: %w", err)
 +		}
 +		gidMap, err := user.CurrentProcessGIDMap()
 +		if err != nil {
-+			return fmt.Errorf("read rootless GID map: %w", err)
++			return nil, fmt.Errorf("read rootless GID map: %w", err)
 +		}
 +		if err := fixSingleIDDevpts(spec, uidMap, gidMap); err != nil {
-+			return err
++			return nil, err
 +		}
 +	}
-@@ -40,0 +59,32 @@
+@@ -46,0 +65,32 @@
 +
 +// A private devpts cannot use the tty group when only the parent's ID is mapped.
 +func fixSingleIDDevpts(spec *specs.Spec, uidMap, gidMap []user.IDMap) error {
@@ -55,9 +66,7 @@ diff --git a/util/rootless/specconv/specconv_linux.go b/util/rootless/specconv/s
 +	spec.Mounts[index].Options = mapped
 +	return nil
 +}
-diff --git a/util/rootless/specconv/specconv_linux_test.go b/util/rootless/specconv/specconv_linux_test.go
-new file mode 100644
---- /dev/null
+--- a/util/rootless/specconv/specconv_linux_test.go
 +++ b/util/rootless/specconv/specconv_linux_test.go
 @@ -0,0 +1,135 @@
 +package specconv
@@ -195,3 +204,1730 @@ new file mode 100644
 +		}
 +	}
 +}
+--- a/vendor/github.com/moby/go-archive/.golangci.yml
++++ b/vendor/github.com/moby/go-archive/.golangci.yml
+@@ -11,0 +12 @@
++    - gosec
+@@ -18,0 +20,6 @@
++    rules:
++      # Ignore "G204: Subprocess launched with a potential tainted input or cmd arguments"
++      - path: '(.+)_test\.go'
++        linters:
++          - gosec
++        text: 'G204: Subprocess launched'
+@@ -19,0 +27,5 @@
++    gosec:
++      excludes:
++        - G301 # Expect directory permissions to be 0750 or less
++        - G304 # Potential file inclusion via variable
++        - G306 # Expect WriteFile permissions to be 0600 or less
+--- a/vendor/github.com/moby/go-archive/archive.go
++++ b/vendor/github.com/moby/go-archive/archive.go
+@@ -10,0 +11 @@
++	"path"
+@@ -13,0 +15 @@
++	"sync"
+@@ -49,3 +51,12 @@
+-		IncludeFiles     []string
+-		ExcludePatterns  []string
+-		Compression      compression.Compression
++		// IncludeFiles lists archive-relative paths to include.
++		// Paths use POSIX ('/') separators.
++		IncludeFiles []string
++
++		// ExcludePatterns lists archive-relative exclude patterns.
++		// Patterns use POSIX ('/') separators, matching patternmatcher semantics.
++		ExcludePatterns []string
++		Compression     compression.Compression
++		// NoLchown disables applying ownership from the archive to extracted files
++		// and directories. Despite its historical name, it applies to all ownership
++		// changes, leaving extracted filesystem objects owned by the user performing
++		// the extraction.
+@@ -89,4 +100,27 @@
+-// breakoutError is used to differentiate errors related to breaking out
+-// When testing archive breakout in the unit tests, this error is expected
+-// in order for the test to pass.
+-type breakoutError error
++// isPathEscapes reports whether err is os.Root's path-containment error.
++//
++// os.Root currently returns an unexported errPathEscapes sentinel, so callers
++// cannot detect it with errors.Is. Keep the string comparison isolated here
++// until Go exports the error; see https://go.dev/issue/74640.
++func isPathEscapes(err error) bool {
++	// https://github.com/golang/go/blob/go1.26.5/src/os/file.go#L421
++	const errPathEscapes = "path escapes from parent"
++	for err != nil {
++		if errors.Unwrap(err) == nil {
++			return err.Error() == errPathEscapes
++		}
++		err = errors.Unwrap(err)
++	}
++	return false
++}
++
++// breakoutErr marks errors caused by archive breakout attempts.
++// Unit tests use it to distinguish expected breakout failures from other
++// errors.
++type breakoutErr struct{ error }
++
++func breakoutError(err error) error {
++	return &breakoutErr{error: err}
++}
++
++func (e *breakoutErr) Unwrap() error { return e.error }
+@@ -101,2 +135,2 @@
+-func IsArchivePath(path string) bool {
+-	file, err := os.Open(path)
++func IsArchivePath(filePath string) bool {
++	file, err := os.Open(filePath)
+@@ -106 +140 @@
+-	defer file.Close()
++	defer func() { _ = file.Close() }()
+@@ -111 +145 @@
+-	defer rdr.Close()
++	defer func() { _ = rdr.Close() }()
+@@ -132,2 +166,4 @@
+-		defer inputTarStream.Close()
+-		defer tarWriter.Close()
++		defer func() {
++			_ = tarWriter.Close()
++			_ = inputTarStream.Close()
++		}()
+@@ -167 +203 @@
+-				pipeWriter.CloseWithError(err)
++				_ = pipeWriter.CloseWithError(err)
+@@ -175 +211 @@
+-					pipeWriter.CloseWithError(err)
++					_ = pipeWriter.CloseWithError(err)
+@@ -179 +215 @@
+-					pipeWriter.CloseWithError(err)
++					_ = pipeWriter.CloseWithError(err)
+@@ -187 +223 @@
+-				pipeWriter.CloseWithError(err)
++				_ = pipeWriter.CloseWithError(err)
+@@ -195 +231 @@
+-				pipeWriter.CloseWithError(err)
++				_ = pipeWriter.CloseWithError(err)
+@@ -200 +236 @@
+-		pipeWriter.Close()
++		_ = pipeWriter.Close()
+@@ -221 +257 @@
+-	hdr.Mode = int64(chmodTarEntry(os.FileMode(hdr.Mode)))
++	hdr.Mode = chmodTarEntry(hdr.Mode)
+@@ -230 +266 @@
+-func ReadSecurityXattrToTarHeader(path string, hdr *tar.Header) error {
++func ReadSecurityXattrToTarHeader(filePath string, hdr *tar.Header) error {
+@@ -238 +274 @@
+-	capability, _ := lgetxattr(path, "security.capability")
++	capability, _ := lgetxattr(filePath, "security.capability")
+@@ -256 +292 @@
+-	ConvertRead(*tar.Header, string) (bool, error)
++	ConvertRead(*os.Root, *tar.Header, string) (bool, error)
+@@ -295,3 +331,4 @@
+-// addTarFile adds to the tar archive a file from `path` as `name`
+-func (ta *tarAppender) addTarFile(path, name string) error {
+-	fi, err := os.Lstat(path)
++// addTarFile adds to the tar archive a file from `srcPath` as `name`
++func (ta *tarAppender) addTarFile(srcPath, archivePath string) error {
++	archivePath = filepath.ToSlash(archivePath)
++	fi, err := os.Lstat(srcPath)
+@@ -305 +342 @@
+-		link, err = os.Readlink(path)
++		link, err = os.Readlink(srcPath)
+@@ -311 +348 @@
+-	hdr, err := FileInfoHeader(name, fi, link)
++	hdr, err := FileInfoHeader(archivePath, fi, link)
+@@ -315 +352 @@
+-	if err := ReadSecurityXattrToTarHeader(path, hdr); err != nil {
++	if err := ReadSecurityXattrToTarHeader(srcPath, hdr); err != nil {
+@@ -324 +361 @@
+-			return err
++			return fmt.Errorf("unexpected file info for %q: %w", srcPath, err)
+@@ -333 +370 @@
+-			ta.SeenFiles[inode] = name
++			ta.SeenFiles[inode] = hdr.Name
+@@ -344 +381 @@
+-	if !isOverlayWhiteout && !strings.HasPrefix(filepath.Base(hdr.Name), WhiteoutPrefix) && !ta.IdentityMapping.Empty() {
++	if !isOverlayWhiteout && !strings.HasPrefix(path.Base(hdr.Name), WhiteoutPrefix) && !ta.IdentityMapping.Empty() {
+@@ -362 +399 @@
+-		wo, err := ta.WhiteoutConverter.ConvertWrite(hdr, path, fi)
++		wo, err := ta.WhiteoutConverter.ConvertWrite(hdr, srcPath, fi)
+@@ -372,0 +410,3 @@
++			if hdr.Typeflag == tar.TypeReg && hdr.Size > 0 {
++				return fmt.Errorf("tar: cannot use whiteout for non-empty file %q", hdr.Name)
++			}
+@@ -375,3 +414,0 @@
+-			}
+-			if hdr.Typeflag == tar.TypeReg && hdr.Size > 0 {
+-				return fmt.Errorf("tar: cannot use whiteout for non-empty file")
+@@ -390 +427 @@
+-		file, err := sequential.Open(path)
++		file, err := sequential.Open(srcPath)
+@@ -396 +433 @@
+-		file.Close()
++		_ = file.Close()
+@@ -405 +442,4 @@
+-func createTarFile(path, extractDir string, hdr *tar.Header, reader io.Reader, opts *TarOptions) error {
++// createTarFile extracts a single tar entry into the given root. dstPath is the
++// root-relative path of the entry being extracted, in native (host-separator)
++// form so it can be passed directly to os.Root methods and fsRootPath.
++func createTarFile(root *os.Root, dstPath string, hdr *tar.Header, reader io.Reader, opts *TarOptions) error {
+@@ -427,4 +467,6 @@
+-		// Create directory unless it exists as a directory already.
+-		// In that case we just want to merge the two
+-		if fi, err := os.Lstat(path); err != nil || !fi.IsDir() {
+-			if err := os.Mkdir(path, hdrInfo.Mode()); err != nil {
++		// Create directory unless it already exists as one; merge in that case.
++		// os.Root.Mkdir only accepts the nine least-significant permission
++		// bits; special bits (setuid, setgid, sticky) are applied afterward
++		// by handleLChmod via root.Chmod.
++		if fi, err := root.Lstat(dstPath); err != nil || !fi.IsDir() {
++			if err := root.Mkdir(dstPath, hdrInfo.Mode()&0o777); err != nil {
+@@ -436,3 +478,7 @@
+-		// Source is regular file. We use sequential file access to avoid depleting
+-		// the standby list on Windows. On Linux, this equates to a regular os.OpenFile.
+-		file, err := sequential.OpenFile(path, os.O_CREATE|os.O_WRONLY, hdrInfo.Mode())
++		// Source is a regular file. Use os.Root.OpenFile so that all
++		// path resolution is bounded within root using openat(2) semantics.
++		// os.Root.OpenFile only accepts the nine least-significant permission
++		// bits; special bits are applied afterward by handleLChmod.
++		// We use sequential file access to avoid depleting the standby list
++		// on Windows (go1.26). On Linux, this equates to a regular os.OpenFile.
++		file, err := root.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|windows_O_FILE_FLAG_SEQUENTIAL_SCAN, hdrInfo.Mode()&0o777)
+@@ -450 +496 @@
+-			log.G(context.TODO()).WithFields(log.Fields{"path": path, "type": hdr.Typeflag}).Debug("skipping device nodes in a userns")
++			log.G(context.TODO()).WithFields(log.Fields{"path": dstPath, "type": hdr.Typeflag}).Debug("skipping device nodes in a userns")
+@@ -453,2 +499 @@
+-		// Handle this is an OS-specific way
+-		if err := handleTarTypeBlockCharFifo(hdr, path); err != nil {
++		if err := handleTarTypeBlockCharFifo(root, hdr, dstPath); err != nil {
+@@ -459,2 +504 @@
+-		// Handle this is an OS-specific way
+-		if err := handleTarTypeBlockCharFifo(hdr, path); err != nil {
++		if err := handleTarTypeBlockCharFifo(root, hdr, dstPath); err != nil {
+@@ -463 +507 @@
+-				log.G(context.TODO()).WithFields(log.Fields{"error": err, "path": path, "type": hdr.Typeflag}).Debug("creating fifo node in a userns")
++				log.G(context.TODO()).WithFields(log.Fields{"error": err, "path": dstPath, "type": hdr.Typeflag}).Debug("creating fifo node in a userns")
+@@ -470,7 +514,7 @@
+-		// #nosec G305 -- The target path is checked for path traversal.
+-		targetPath := filepath.Join(extractDir, hdr.Linkname)
+-		// check for hardlink breakout
+-		if !strings.HasPrefix(targetPath, extractDir) {
+-			return breakoutError(fmt.Errorf("invalid hardlink %q -> %q", targetPath, hdr.Linkname))
+-		}
+-		if err := os.Link(targetPath, path); err != nil {
++		// Defence in depth: root.Link's containment is limited when
++		// dest is a volume root.
++		linkname := path.Clean(hdr.Linkname)
++		if linkname == "." || !filepath.IsLocal(linkname) {
++			return breakoutError(fmt.Errorf("invalid hardlink target %q", hdr.Linkname))
++		}
++		if err := root.Link(filepath.FromSlash(linkname), dstPath); err != nil {
+@@ -481,10 +525,12 @@
+-		// 	path 				-> hdr.Linkname = targetPath
+-		// e.g. /extractDir/path/to/symlink 	-> ../2/file	= /extractDir/path/2/file
+-		targetPath := filepath.Join(filepath.Dir(path), hdr.Linkname) // #nosec G305 -- The target path is checked for path traversal.
+-
+-		// the reason we don't need to check symlinks in the path (with FollowSymlinkInScope) is because
+-		// that symlink would first have to be created, which would be caught earlier, at this very check:
+-		if !strings.HasPrefix(targetPath, extractDir) {
+-			return breakoutError(fmt.Errorf("invalid symlink %q -> %q", path, hdr.Linkname))
+-		}
+-		if err := os.Symlink(hdr.Linkname, path); err != nil {
++		// Symlink targets are archive data, not filesystem paths. Preserve the
++		// target verbatim rather than cleaning or converting it (filepath.FromSlash).
++		linkTarget := hdr.Linkname
++
++		// os.Root.Symlink contains the symlink's location (newname) within
++		// root but stores the target (oldname) verbatim, so absolute targets
++		// such as /usr/lib -- common and legitimate in container images -- are
++		// preserved rather than rejected. The symlink node is therefore always
++		// created within root via openat(2) semantics, without resolving to an
++		// absolute path; containment applies when the symlink is followed, not
++		// at creation.
++		if err := root.Symlink(linkTarget, dstPath); err != nil {
+@@ -507 +553 @@
+-		if err := os.Lchown(path, chownOpts.UID, chownOpts.GID); err != nil {
++		if err := root.Lchown(dstPath, chownOpts.UID, chownOpts.GID); err != nil {
+@@ -512 +558 @@
+-			return fmt.Errorf("failed to Lchown %q for UID %d, GID %d%s: %w", path, hdr.Uid, hdr.Gid, msg, err)
++			return fmt.Errorf("failed to Lchown %q for UID %d, GID %d%s: %w", dstPath, hdr.Uid, hdr.Gid, msg, err)
+@@ -516,0 +563,3 @@
++	absPath := sync.OnceValues(func() (string, error) {
++		return fsRootPath(root.Name(), dstPath)
++	})
+@@ -522 +571,7 @@
+-		if err := lsetxattr(path, xattr, []byte(value), 0); err != nil {
++		// os.Root has no xattr support; use the absolute path derived from
++		// the root so the path remains bounded.
++		ap, err := absPath()
++		if err != nil {
++			return err
++		}
++		if err := lsetxattr(ap, xattr, []byte(value), 0); err != nil {
+@@ -541 +596 @@
+-	if err := handleLChmod(hdr, path, hdrInfo); err != nil {
++	if err := handleLChmod(root, dstPath, hdr, hdrInfo); err != nil {
+@@ -548,13 +603,17 @@
+-	// chtimes doesn't support a NOFOLLOW flag atm
+-	if hdr.Typeflag == tar.TypeLink {
+-		if fi, err := os.Lstat(hdr.Linkname); err == nil && (fi.Mode()&os.ModeSymlink == 0) {
+-			if err := chtimes(path, aTime, mTime); err != nil {
+-				return err
+-			}
+-		}
+-	} else if hdr.Typeflag != tar.TypeSymlink {
+-		if err := chtimes(path, aTime, mTime); err != nil {
+-			return err
+-		}
+-	} else {
+-		if err := lchtimes(path, aTime, mTime); err != nil {
++	switch hdr.Typeflag {
++	case tar.TypeSymlink:
++		// Apply timestamps to the symlink itself (AT_SYMLINK_NOFOLLOW).
++		if err := lchtimes(root, dstPath, aTime, mTime); err != nil {
++			return err
++		}
++	case tar.TypeLink:
++		// Follow the hardlink only when its target is not itself a symlink.
++		fi, err := root.Lstat(filepath.FromSlash(path.Clean(hdr.Linkname)))
++		if err == nil && fi.Mode()&os.ModeSymlink == 0 {
++			if err := chtimes(root, dstPath, aTime, mTime); err != nil {
++				return err
++			}
++		}
++	default:
++		// All other file types follow symlinks.
++		if err := chtimes(root, dstPath, aTime, mTime); err != nil {
+@@ -567 +626 @@
+-// Tar creates an archive from the directory at `path`, and returns it as a
++// Tar creates an archive from the directory at `srcPath`, and returns it as a
+@@ -569,5 +628,5 @@
+-func Tar(path string, comp compression.Compression) (io.ReadCloser, error) {
+-	return TarWithOptions(path, &TarOptions{Compression: comp})
+-}
+-
+-// TarWithOptions creates an archive from the directory at `path`, only including files whose relative
++func Tar(srcPath string, comp compression.Compression) (io.ReadCloser, error) {
++	return TarWithOptions(srcPath, &TarOptions{Compression: comp})
++}
++
++// TarWithOptions creates an archive from the directory at `srcPath`, only including files whose relative
+@@ -805,0 +865,8 @@
++// unpackedDir records a directory whose mtime must be restored after all
++// entries are extracted, along with the root-relative entry name used during
++// extraction.
++type unpackedDir struct {
++	hdr  *tar.Header
++	name string // root-relative entry name
++}
++
+@@ -807,0 +875,9 @@
++	if options == nil {
++		options = &TarOptions{}
++	}
++	root, err := os.OpenRoot(dest)
++	if err != nil {
++		return err
++	}
++	defer func() { _ = root.Close() }()
++
+@@ -810 +886 @@
+-	var dirs []*tar.Header
++	var dirs []unpackedDir
+@@ -831,5 +907,10 @@
+-		// Normalize name, for safety and for a simple is-root check
+-		// This keeps "../" as-is, but normalizes "/../" to "/". Or Windows:
+-		// This keeps "..\" as-is, but normalizes "\..\" to "\".
+-		hdr.Name = filepath.Clean(hdr.Name)
+-
++		// Strip a leading "/" so absolute entries stay root-relative, and
++		// normalize the POSIX tar path. Skip entries referring to the extraction
++		// root and reject paths that escape it.
++		name := path.Clean(strings.TrimLeft(hdr.Name, "/"))
++		if name == "." {
++			continue
++		}
++		if !filepath.IsLocal(name) {
++			return breakoutError(fmt.Errorf("invalid entry name %q", hdr.Name))
++		}
+@@ -837 +918 @@
+-			if strings.HasPrefix(hdr.Name, exclude) {
++			if strings.HasPrefix(name, exclude) {
+@@ -842,17 +923,14 @@
+-		// Ensure that the parent directory exists.
+-		err = createImpliedDirectories(dest, hdr, options)
+-		if err != nil {
+-			return err
+-		}
+-
+-		// #nosec G305 -- The joined path is checked for path traversal.
+-		path := filepath.Join(dest, hdr.Name)
+-		rel, err := filepath.Rel(dest, path)
+-		if err != nil {
+-			return err
+-		}
+-		if strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+-			return breakoutError(fmt.Errorf("%q is outside of %q", hdr.Name, dest))
+-		}
+-
+-		// If path exits we almost always just want to remove and replace it
++		hdr.Name = name
++
++		// Skip entries whose name (or hardlink target) Windows cannot represent.
++		if err := unrepresentableOnWindows(hdr); err != nil {
++			log.G(context.TODO()).Warnf("Windows: ignoring entry: %v", err)
++			continue loop
++		}
++
++		// dstPath is the native (host-separator) form of the entry name,
++		// used at all filesystem boundaries (os.Root methods, fsRootPath).
++		// hdr.Name stays POSIX (forward-slash) for logical string checks.
++		dstPath := filepath.FromSlash(hdr.Name)
++
++		// If dstPath exists we almost always just want to remove and replace it.
+@@ -862 +940 @@
+-		if fi, err := os.Lstat(path); err == nil {
++		if fi, err := root.Lstat(dstPath); err == nil {
+@@ -866 +944 @@
+-				return fmt.Errorf("cannot overwrite directory %q with non-directory %q", path, dest)
++				return fmt.Errorf("cannot overwrite directory %q with non-directory %q", hdr.Name, dest)
+@@ -872 +950 @@
+-				return fmt.Errorf("cannot overwrite non-directory %q with directory %q", path, dest)
++				return fmt.Errorf("cannot overwrite non-directory %q with directory %q", hdr.Name, dest)
+@@ -880 +958 @@
+-				if err := os.RemoveAll(path); err != nil {
++				if err := root.RemoveAll(dstPath); err != nil {
+@@ -889,0 +968,8 @@
++		// Ensure that the parent directory exists.
++		//
++		// This must be done before whiteoutConverter.ConvertRead, which
++		// may set xattrs on the directory or create whiteout files.
++		if err := createImpliedDirectories(root, hdr, options); err != nil {
++			return err
++		}
++
+@@ -891 +977 @@
+-			writeFile, err := whiteoutConverter.ConvertRead(hdr, path)
++			writeFile, err := whiteoutConverter.ConvertRead(root, hdr, dstPath)
+@@ -900 +986 @@
+-		if err := createTarFile(path, dest, hdr, tr, options); err != nil {
++		if err := createTarFile(root, dstPath, hdr, tr, options); err != nil {
+@@ -907,11 +993,30 @@
+-			dirs = append(dirs, hdr)
+-		}
+-	}
+-
+-	for _, hdr := range dirs {
+-		// #nosec G305 -- The header was checked for path traversal before it was appended to the dirs slice.
+-		path := filepath.Join(dest, hdr.Name)
+-
+-		if err := chtimes(path, boundTime(latestTime(hdr.AccessTime, hdr.ModTime)), boundTime(hdr.ModTime)); err != nil {
+-			return err
+-		}
++			dirs = append(dirs, unpackedDir{hdr: hdr, name: dstPath})
++		}
++	}
++
++	for _, d := range dirs {
++		aTime := boundTime(latestTime(d.hdr.AccessTime, d.hdr.ModTime))
++		if err := chtimes(root, d.name, aTime, boundTime(d.hdr.ModTime)); err != nil {
++			return err
++		}
++	}
++	return nil
++}
++
++// unrepresentableOnWindows returns an error describing why a tar entry cannot
++// be faithfully created on Windows, or nil if it can (always on non-Windows).
++// On Windows ":" is illegal in a filename and "\" is a path separator, so a tar
++// name or hardlink target containing them (they use POSIX semantics) would be
++// misinterpreted by os.Root (e.g. "a\b" resolved as two components). Symlink
++// targets are stored verbatim (not resolved at creation), so they are exempt.
++func unrepresentableOnWindows(hdr *tar.Header) error {
++	if runtime.GOOS != "windows" {
++		return nil
++	}
++	if strings.ContainsAny(hdr.Name, `:\`) {
++		return fmt.Errorf("entry name %q contains a character Windows cannot represent in a path", hdr.Name)
++	}
++	// A hardlink target is resolved within the root by os.Root.Link; a symlink
++	// target is stored verbatim, so only hardlinks need the target checked.
++	if hdr.Typeflag == tar.TypeLink && strings.ContainsAny(hdr.Linkname, `:\`) {
++		return fmt.Errorf("hardlink target %q contains a character Windows cannot represent in a path", hdr.Linkname)
+@@ -927,15 +1032,50 @@
+-// The caller should have performed filepath.Clean(hdr.Name), so hdr.Name will now be in the filepath format for the OS
+-// on which the daemon is running. This precondition is required because this function assumes a OS-specific path
+-// separator when checking that a path is not the root.
+-func createImpliedDirectories(dest string, hdr *tar.Header, options *TarOptions) error {
+-	// Not the root directory, ensure that the parent directory exists
+-	if !strings.HasSuffix(hdr.Name, string(os.PathSeparator)) {
+-		parent := filepath.Dir(hdr.Name)
+-		parentPath := filepath.Join(dest, parent)
+-		if _, err := os.Lstat(parentPath); err != nil && os.IsNotExist(err) {
+-			// RootPair() is confined inside this loop as most cases will not require a call, so we can spend some
+-			// unneeded function calls in the uncommon case to encapsulate logic -- implied directories are a niche
+-			// usage that reduces the portability of an image.
+-			uid, gid := options.IDMap.RootPair()
+-
+-			err = user.MkdirAllAndChown(parentPath, ImpliedDirectoryMode, uid, gid, user.WithOnlyNew)
++// The caller must have normalized hdr.Name (no leading ".." components).
++// All directory creation is performed via root so it is bounded within the
++// destination at the OS level (openat(2) semantics), preventing escape via
++// symlinks in the destination tree.
++func createImpliedDirectories(root *os.Root, hdr *tar.Header, options *TarOptions) error {
++	// For non-directory entries, ensure that the parent directory exists.
++	if hdr.Typeflag != tar.TypeDir {
++		parent := filepath.FromSlash(path.Dir(strings.TrimSuffix(hdr.Name, "/")))
++		// Skip when the parent is the root itself; nothing to create.
++		if parent == "." || parent == "" {
++			return nil
++		}
++		if _, err := root.Lstat(parent); err == nil {
++			return nil
++		} else if !os.IsNotExist(err) {
++			return err
++		}
++		// RootPair() is confined inside this loop as most cases will not require a call, so we can spend some
++		// unneeded function calls in the uncommon case to encapsulate logic -- implied directories are a niche
++		// usage that reduces the portability of an image.
++		uid, gid := options.IDMap.RootPair()
++
++		// Similar to [user.MkdirAllAndChown]
++		//
++		// [user.MkdirAllAndChown]: https://pkg.go.dev/github.com/moby/sys/user#MkdirAllAndChown
++		var cur string
++		for c := range strings.SplitSeq(parent, string(os.PathSeparator)) {
++			if c == "" {
++				continue
++			}
++			cur = filepath.Join(cur, c)
++			if err := root.Mkdir(cur, ImpliedDirectoryMode); err != nil {
++				if !errors.Is(err, os.ErrExist) {
++					return err
++				}
++
++				fi, err := root.Stat(cur)
++				if err != nil {
++					return err
++				}
++				if fi.IsDir() {
++					continue
++				}
++				return &os.PathError{Op: "mkdir", Path: cur, Err: syscall.ENOTDIR}
++			}
++			if options.NoLchown {
++				continue
++			}
++			// Only the successful Mkdir case is newly-created.
++			dir, err := root.Open(cur)
+@@ -942,0 +1083,17 @@
++				return err
++			}
++			if uid != 0 || gid != 0 {
++				if err := dir.Chown(uid, gid); err != nil {
++					_ = dir.Close()
++					return err
++				}
++			}
++			// root.Mkdir applies the mode subject to the process umask, so
++			// re-apply it with Chmod to guarantee ImpliedDirectoryMode
++			// independent of umask, matching the previous MkdirAllAndChown
++			// behavior.
++			if err := dir.Chmod(ImpliedDirectoryMode); err != nil {
++				_ = dir.Close()
++				return err
++			}
++			if err := dir.Close(); err != nil {
+@@ -977,3 +1133,0 @@
+-	if options.ExcludePatterns == nil {
+-		options.ExcludePatterns = []string{}
+-	}
+@@ -987 +1141 @@
+-		defer decompressedArchive.Close()
++		defer func() { _ = decompressedArchive.Close() }()
+@@ -1001 +1155 @@
+-	defer archive.Close()
++	defer func() { _ = archive.Close() }()
+@@ -1013 +1167 @@
+-	defer archive.Close()
++	defer func() { _ = archive.Close() }()
+@@ -1073 +1227 @@
+-			defer w.Close()
++			defer func() { _ = w.Close() }()
+@@ -1079 +1233 @@
+-			defer srcF.Close()
++			defer func() { _ = srcF.Close() }()
+@@ -1090 +1244 @@
+-			hdr.Mode = int64(chmodTarEntry(os.FileMode(hdr.Mode)))
++			hdr.Mode = chmodTarEntry(hdr.Mode)
+@@ -1097 +1251 @@
+-			defer tw.Close()
++			defer func() { _ = tw.Close() }()
+@@ -1115 +1269 @@
+-		r.CloseWithError(err)
++		_ = r.CloseWithError(err)
+--- a/vendor/github.com/moby/go-archive/archive_linux.go
++++ b/vendor/github.com/moby/go-archive/archive_linux.go
+@@ -6,0 +7 @@
++	"path"
+@@ -16 +17 @@
+-		return overlayWhiteoutConverter{}
++		return newOverlayWhiteoutConverter()
+@@ -21 +22,3 @@
+-type overlayWhiteoutConverter struct{}
++type overlayWhiteoutConverter struct {
++	opaqueXattr string
++}
+@@ -23 +26,11 @@
+-func (overlayWhiteoutConverter) ConvertWrite(hdr *tar.Header, path string, fi os.FileInfo) (wo *tar.Header, _ error) {
++func newOverlayWhiteoutConverter() overlayWhiteoutConverter {
++	opaqueXattr := "trusted.overlay.opaque"
++	if userns.RunningInUserNS() {
++		opaqueXattr = "user.overlay.opaque"
++	}
++	return overlayWhiteoutConverter{
++		opaqueXattr: opaqueXattr,
++	}
++}
++
++func (c overlayWhiteoutConverter) ConvertWrite(hdr *tar.Header, filePath string, fi os.FileInfo) (wo *tar.Header, _ error) {
+@@ -27,2 +40,2 @@
+-		dir, filename := filepath.Split(hdr.Name)
+-		hdr.Name = filepath.Join(dir, WhiteoutPrefix+filename)
++		dir, filename := path.Split(hdr.Name)
++		hdr.Name = path.Join(dir, WhiteoutPrefix+filename)
+@@ -34 +47 @@
+-	if fi.Mode()&os.ModeDir == 0 {
++	if !fi.IsDir() {
+@@ -39,5 +51,0 @@
+-	opaqueXattrName := "trusted.overlay.opaque"
+-	if userns.RunningInUserNS() {
+-		opaqueXattrName = "user.overlay.opaque"
+-	}
+-
+@@ -45 +53 @@
+-	opaque, err := lgetxattr(path, opaqueXattrName)
++	opaque, err := lgetxattr(filePath, c.opaqueXattr)
+@@ -53 +61 @@
+-	delete(hdr.PAXRecords, paxSchilyXattr+opaqueXattrName)
++	delete(hdr.PAXRecords, paxSchilyXattr+c.opaqueXattr)
+@@ -60 +68 @@
+-		Name:       filepath.Join(hdr.Name, WhiteoutOpaqueDir), // #nosec G305 -- An archive is being created, not extracted.
++		Name:       path.Join(hdr.Name, WhiteoutOpaqueDir), // #nosec G305 -- An archive is being created, not extracted.
+@@ -71,3 +79,3 @@
+-func (c overlayWhiteoutConverter) ConvertRead(hdr *tar.Header, path string) (bool, error) {
+-	base := filepath.Base(path)
+-	dir := filepath.Dir(path)
++func (c overlayWhiteoutConverter) ConvertRead(root *os.Root, hdr *tar.Header, filePath string) (bool, error) {
++	base := filepath.Base(filePath)
++	dir := filepath.Dir(filePath)
+@@ -75,5 +83,23 @@
+-	// if a directory is marked as opaque by the AUFS special file, we need to translate that to overlay
+-	if base == WhiteoutOpaqueDir {
+-		opaqueXattrName := "trusted.overlay.opaque"
+-		if userns.RunningInUserNS() {
+-			opaqueXattrName = "user.overlay.opaque"
++	switch base {
++	case WhiteoutPrefix, WhiteoutPrefix + ".", WhiteoutPrefix + "..":
++		return false, fmt.Errorf("invalid whiteout entry %q", hdr.Name)
++
++	case WhiteoutOpaqueDir:
++		parent, err := root.Open(dir)
++		if err != nil {
++			return false, err
++		}
++		defer parent.Close()
++
++		// If a directory is marked as opaque by the AUFS special file, we need to translate that to overlay.
++		if err := unix.Fsetxattr(int(parent.Fd()), c.opaqueXattr, []byte{'y'}, 0); err != nil {
++			return false, fmt.Errorf("fsetxattr('%s', %s=y): %w", dir, c.opaqueXattr, err)
++		}
++		// Don't write the whiteout file itself.
++		return false, nil
++
++	default:
++		originalBase, ok := strings.CutPrefix(base, WhiteoutPrefix)
++		if !ok {
++			// Regular file.
++			return true, nil
+@@ -82 +108 @@
+-		err := unix.Setxattr(dir, opaqueXattrName, []byte{'y'}, 0)
++		parent, err := root.Open(dir)
+@@ -84 +110 @@
+-			return false, fmt.Errorf("setxattr('%s', %s=y): %w", dir, opaqueXattrName, err)
++			return false, err
+@@ -86,3 +112 @@
+-		// don't write the file itself
+-		return false, err
+-	}
++		defer parent.Close()
+@@ -90,3 +114 @@
+-	// if a file was deleted and we are using overlay, we need to create a character device
+-	if strings.HasPrefix(base, WhiteoutPrefix) {
+-		originalBase := base[len(WhiteoutPrefix):]
++		// If a file was deleted, and we are using overlay, we need to create a character device.
+@@ -94,2 +116 @@
+-
+-		if err := unix.Mknod(originalPath, unix.S_IFCHR, 0); err != nil {
++		if err := unix.Mknodat(int(parent.Fd()), originalBase, unix.S_IFCHR, 0); err != nil {
+@@ -98,2 +119,18 @@
+-		if err := os.Chown(originalPath, hdr.Uid, hdr.Gid); err != nil {
+-			return false, err
++
++		// Header IDs have already been remapped. Optimize the common non-remapped
++		// root-owned (0:0) case by assuming the created whiteout has the expected
++		// ownership, rather than comparing against the effective UID/GID or stat'ing
++		// the created node to verify it.
++		if hdr.Uid != 0 || hdr.Gid != 0 {
++			// TODO(thaJeztah): Revisit whether whiteout ownership needs to be preserved.
++			//
++			// This was added in the original overlay whiteout implementation:
++			// https://github.com/moby/moby/pull/18560 / https://github.com/moby/moby/pull/22126
++			//
++			// OverlayFS documents whiteouts in terms of a character device with device
++			// number 0:0, not ownership: https://docs.kernel.org/filesystems/overlayfs.html#whiteouts-and-opaque-directories
++			//
++			// If ownership is not required, this Fchownat can be removed to avoid the remaining TOCTOU window.
++			if err := unix.Fchownat(int(parent.Fd()), originalBase, hdr.Uid, hdr.Gid, unix.AT_SYMLINK_NOFOLLOW); err != nil {
++				return false, &os.PathError{Op: "lchown", Path: originalPath, Err: err}
++			}
+@@ -102 +139 @@
+-		// don't write the file itself
++		// Don't write the whiteout file itself.
+@@ -105,2 +141,0 @@
+-
+-	return true, nil
+--- a/vendor/github.com/moby/go-archive/archive_unix.go
++++ b/vendor/github.com/moby/go-archive/archive_unix.go
+@@ -7,0 +8,2 @@
++	"fmt"
++	"math"
+@@ -8,0 +11 @@
++	"path"
+@@ -14,0 +18,2 @@
++
++var errInvalidArchive = errors.New("invalid archive")
+@@ -32,2 +37,2 @@
+-func chmodTarEntry(perm os.FileMode) os.FileMode {
+-	return perm // noop for unix as golang APIs provide perm bits correctly
++func chmodTarEntry(mode int64) int64 {
++	return mode // noop for unix as golang APIs provide perm bits correctly
+@@ -36 +41 @@
+-func getInodeFromStat(stat interface{}) (uint64, error) {
++func getInodeFromStat(stat any) (uint64, error) {
+@@ -39,2 +44 @@
+-		// FIXME(thaJeztah): this should likely return an error; see https://github.com/moby/moby/pull/49493#discussion_r1979152897
+-		return 0, nil
++		return 0, fmt.Errorf("unexpected stat type %T", stat)
+@@ -45 +49 @@
+-func getFileUIDGID(stat interface{}) (int, int, error) {
++func getFileUIDGID(stat any) (int, int, error) {
+@@ -59 +63 @@
+-func handleTarTypeBlockCharFifo(hdr *tar.Header, path string) error {
++func handleTarTypeBlockCharFifo(root *os.Root, hdr *tar.Header, dstPath string) error {
+@@ -70 +74,12 @@
+-	return mknod(path, mode, unix.Mkdev(uint32(hdr.Devmajor), uint32(hdr.Devminor)))
++	// Devmajor and Devminor come straight from the (untrusted) tar header as
++	// int64, but Mkdev only takes uint32. Casting a value that does not fit
++	// silently truncates it, so the node created on disk would carry a
++	// different major/minor than the header declares. Reject those instead of
++	// creating a mismatched device.
++	if hdr.Devmajor < 0 || hdr.Devmajor > math.MaxUint32 ||
++		hdr.Devminor < 0 || hdr.Devminor > math.MaxUint32 {
++		return fmt.Errorf("device number %d:%d for %q out of range: %w", hdr.Devmajor, hdr.Devminor, hdr.Name, errInvalidArchive)
++	}
++
++	// Prefer mknodat; fall back to a bounded path where unavailable.
++	return mknodInRoot(root, dstPath, mode, unix.Mkdev(uint32(hdr.Devmajor), uint32(hdr.Devminor)))
+@@ -73,6 +88,14 @@
+-func handleLChmod(hdr *tar.Header, path string, hdrInfo os.FileInfo) error {
+-	if hdr.Typeflag == tar.TypeLink {
+-		if fi, err := os.Lstat(hdr.Linkname); err == nil && (fi.Mode()&os.ModeSymlink == 0) {
+-			if err := os.Chmod(path, hdrInfo.Mode()); err != nil {
+-				return err
+-			}
++// handleLChmod applies the mode from hdrInfo to dstPath within root, skipping
++// symlinks (there is no lchmod). For hardlinks, the mode is applied only when
++// the link target is itself not a symlink.
++func handleLChmod(root *os.Root, dstPath string, hdr *tar.Header, hdrInfo os.FileInfo) error {
++	switch hdr.Typeflag {
++	case tar.TypeSymlink:
++		return nil
++
++	case tar.TypeLink:
++		// If the target is a symlink, there is no way to chmod the hardlink
++		// without following it.
++		fi, err := root.Lstat(filepath.FromSlash(path.Clean(hdr.Linkname)))
++		if err != nil || fi.Mode()&os.ModeSymlink != 0 {
++			return nil
+@@ -80,4 +103,38 @@
+-	} else if hdr.Typeflag != tar.TypeSymlink {
+-		if err := os.Chmod(path, hdrInfo.Mode()); err != nil {
+-			return err
+-		}
++		return chmodNoSymlink(root, dstPath, hdrInfo.Mode())
++
++	default:
++		return chmodNoSymlink(root, dstPath, hdrInfo.Mode())
++	}
++}
++
++// chmodNoSymlink applies mode to a non-symlink entry.
++//
++// Callers must have already excluded symlink entries.
++func chmodNoSymlink(root *os.Root, name string, mode os.FileMode) error {
++	parent, err := root.OpenFile(filepath.Dir(name), os.O_RDONLY, 0)
++	if err != nil {
++		return err
++	}
++	defer parent.Close()
++
++	base := filepath.Base(name)
++	perm := fileModeToPerm(mode)
++	// #nosec G115 -- ignore integer overflow conversion for parent.Fd
++	if err := unix.Fchmodat(int(parent.Fd()), base, perm, unix.AT_SYMLINK_NOFOLLOW); err == nil {
++		return nil
++	} else if !errors.Is(err, syscall.EOPNOTSUPP) {
++		return &os.PathError{Op: "fchmodat2", Path: name, Err: err}
++	}
++
++	// Fallback for systems that cannot perform fchmodat with AT_SYMLINK_NOFOLLOW.
++	// Open the entry without following symlinks and apply the mode through the
++	// resulting file descriptor.
++	// #nosec G115 -- ignore integer overflow conversion for parent.Fd
++	fd, err := unix.Openat(int(parent.Fd()), base, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
++	if err != nil {
++		return &os.PathError{Op: "openat", Path: name, Err: err}
++	}
++	defer unix.Close(fd)
++
++	if err := unix.Fchmod(fd, perm); err != nil {
++		return &os.PathError{Op: "fchmod", Path: name, Err: err}
+@@ -86,0 +144,17 @@
++
++// fileModeToPerm returns the subset of an os.FileMode that can be applied
++// by chmod.
++func fileModeToPerm(mode os.FileMode) uint32 {
++	perm := uint32(mode.Perm())
++
++	if mode&os.ModeSetuid != 0 {
++		perm |= unix.S_ISUID
++	}
++	if mode&os.ModeSetgid != 0 {
++		perm |= unix.S_ISGID
++	}
++	if mode&os.ModeSticky != 0 {
++		perm |= unix.S_ISVTX
++	}
++	return perm
++}
+--- a/vendor/github.com/moby/go-archive/archive_windows.go
++++ b/vendor/github.com/moby/go-archive/archive_windows.go
+@@ -36 +36 @@
+-func chmodTarEntry(perm os.FileMode) os.FileMode {
++func chmodTarEntry(mode int64) int64 {
+@@ -38 +38 @@
+-	perm &= 0o755
++	mode &= 0o755
+@@ -41 +41 @@
+-	return perm | 0o111
++	return mode | 0o111
+@@ -44 +44 @@
+-func getInodeFromStat(stat interface{}) (uint64, error) {
++func getInodeFromStat(stat any) (uint64, error) {
+@@ -51 +51 @@
+-func handleTarTypeBlockCharFifo(hdr *tar.Header, path string) error {
++func handleTarTypeBlockCharFifo(root *os.Root, hdr *tar.Header, path string) error {
+@@ -55 +55,2 @@
+-func handleLChmod(hdr *tar.Header, path string, hdrInfo os.FileInfo) error {
++// handleLChmod is a no-op on Windows because chmod is not supported.
++func handleLChmod(root *os.Root, path string, hdr *tar.Header, hdrInfo os.FileInfo) error {
+@@ -59 +60 @@
+-func getFileUIDGID(stat interface{}) (int, int, error) {
++func getFileUIDGID(stat any) (int, int, error) {
+--- a/vendor/github.com/moby/go-archive/changes.go
++++ b/vendor/github.com/moby/go-archive/changes.go
+@@ -9,0 +10 @@
++	"maps"
+@@ -220,2 +221,2 @@
+-	pathElements := strings.Split(path, string(os.PathSeparator))
+-	for _, elem := range pathElements {
++	pathElements := strings.SplitSeq(path, string(os.PathSeparator))
++	for elem := range pathElements {
+@@ -259,3 +260 @@
+-		for k, v := range oldInfo.children {
+-			oldChildren[k] = v
+-		}
++		maps.Copy(oldChildren, oldInfo.children)
+@@ -404 +403 @@
+-					Name:       whiteOut[1:],
++					Name:       strings.TrimPrefix(filepath.ToSlash(whiteOut), "/"),
+@@ -414,3 +413,4 @@
+-				path := filepath.Join(dir, change.Path)
+-				if err := ta.addTarFile(path, change.Path[1:]); err != nil {
+-					log.G(context.TODO()).Debugf("Can't add file %s to tar: %s", path, err)
++				srcPath := filepath.Join(dir, change.Path)
++				archivePath := strings.TrimPrefix(filepath.ToSlash(change.Path), "/")
++				if err := ta.addTarFile(srcPath, archivePath); err != nil {
++					log.G(context.TODO()).Debugf("Can't add file %s to tar: %s", srcPath, err)
+--- a/vendor/github.com/moby/go-archive/changes_linux.go
++++ b/vendor/github.com/moby/go-archive/changes_linux.go
+@@ -268 +268 @@
+-	for i := 0; i < len(n); i++ {
++	for i := range n {
+--- a/vendor/github.com/moby/go-archive/changes_other.go
++++ b/vendor/github.com/moby/go-archive/changes_other.go
+@@ -29 +29 @@
+-	for i := 0; i < 2; i++ {
++	for range 2 {
+--- a/vendor/github.com/moby/go-archive/chrootarchive/archive.go
++++ b/vendor/github.com/moby/go-archive/chrootarchive/archive.go
+@@ -62,3 +61,0 @@
+-	if options.ExcludePatterns == nil {
+-		options.ExcludePatterns = []string{}
+-	}
+--- a/vendor/github.com/moby/go-archive/chrootarchive/archive_unix_nolinux.go
++++ b/vendor/github.com/moby/go-archive/chrootarchive/archive_unix_nolinux.go
+@@ -122 +122 @@
+-			r.CloseWithError(fmt.Errorf("%s: %w", stderr.String(), err))
++			_ = r.CloseWithError(fmt.Errorf("%s: %w", stderr.String(), err))
+@@ -124 +124 @@
+-			r.Close()
++			_ = r.Close()
+--- a/vendor/github.com/moby/go-archive/chrootarchive/diff_unix.go
++++ b/vendor/github.com/moby/go-archive/chrootarchive/diff_unix.go
+@@ -34,3 +33,0 @@
+-	if options.ExcludePatterns == nil {
+-		options.ExcludePatterns = []string{}
+-	}
+--- a/vendor/github.com/moby/go-archive/compression/compression.go
++++ b/vendor/github.com/moby/go-archive/compression/compression.go
+@@ -69 +69 @@
+-	New: func() interface{} { return bufio.NewReaderSize(nil, 32*1024) },
++	New: func() any { return bufio.NewReaderSize(nil, 32*1024) },
+@@ -220 +220 @@
+-	return cmdStream(exec.CommandContext(ctx, unpigzPath, "-d", "-c"), buf)
++	return cmdStream(exec.CommandContext(ctx, unpigzPath, "-d", "-c"), buf) // #nosec G204 -- Subprocess launched with variable
+--- a/vendor/github.com/moby/go-archive/copy.go
++++ b/vendor/github.com/moby/go-archive/copy.go
+@@ -25 +25 @@
+-	New: func() interface{} { s := make([]byte, 32*1024); return &s },
++	New: func() any { s := make([]byte, 32*1024); return &s },
+@@ -318,0 +319,30 @@
++// newNameRebaser returns a function that replaces oldBase with newBase at the
++// beginning of POSIX-style archive entry names. It converts oldBase and newBase
++// to forward-slash form and trims trailing slashes.
++//
++// When rebasing from the archive root, the returned function removes all
++// leading slashes from names. It otherwise preserves the remainder verbatim
++// and does not clean or canonicalize paths.
++func newNameRebaser(oldBase, newBase string) func(string) string {
++	oldBase = strings.TrimRight(filepath.ToSlash(oldBase), "/")
++	newBase = strings.TrimRight(filepath.ToSlash(newBase), "/")
++
++	if oldBase == "" {
++		return func(name string) string {
++			name = strings.TrimLeft(name, "/")
++			if newBase == "" {
++				return name
++			}
++			return newBase + "/" + name
++		}
++	}
++
++	return func(name string) string {
++		suffix, ok := strings.CutPrefix(name, oldBase)
++		if !ok || suffix != "" && !strings.HasPrefix(suffix, "/") {
++			return name
++		}
++		return newBase + suffix
++	}
++}
++
+@@ -322,7 +352 @@
+-	if oldBase == string(os.PathSeparator) {
+-		// If oldBase specifies the root directory, use an empty string as
+-		// oldBase instead so that newBase doesn't replace the path separator
+-		// that all paths will start with.
+-		oldBase = ""
+-	}
+-
++	rebase := newNameRebaser(oldBase, newBase)
+@@ -339,2 +363,2 @@
+-				rebasedTar.Close()
+-				w.Close()
++				_ = rebasedTar.Close()
++				_ = w.Close()
+@@ -344 +368 @@
+-				w.CloseWithError(err)
++				_ = w.CloseWithError(err)
+@@ -356 +380 @@
+-			hdr.Name = strings.Replace(hdr.Name, oldBase, newBase, 1)
++			hdr.Name = rebase(hdr.Name)
+@@ -358 +382 @@
+-				hdr.Linkname = strings.Replace(hdr.Linkname, oldBase, newBase, 1)
++				hdr.Linkname = rebase(hdr.Linkname)
+@@ -362 +386 @@
+-				w.CloseWithError(err)
++				_ = w.CloseWithError(err)
+@@ -377 +401 @@
+-				w.CloseWithError(err)
++				_ = w.CloseWithError(err)
+@@ -411 +435 @@
+-	defer content.Close()
++	defer func() { _ = content.Close() }()
+@@ -430,3 +454,3 @@
+-	defer copyArchive.Close()
+-
+-	options := &TarOptions{
++	defer func() { _ = copyArchive.Close() }()
++
++	return Untar(copyArchive, dstDir, &TarOptions{
+@@ -435,3 +459 @@
+-	}
+-
+-	return Untar(copyArchive, dstDir, options)
++	})
+--- a/vendor/github.com/moby/go-archive/dev_darwin.go
++++ b/vendor/github.com/moby/go-archive/dev_darwin.go
+@@ -0,0 +1,21 @@
++//go:build darwin
++
++package archive
++
++import (
++	"os"
++
++	"golang.org/x/sys/unix"
++)
++
++func mknod(path string, mode uint32, dev uint64) error {
++	return unix.Mknod(path, mode, int(dev)) // #nosec G115 -- Required conversion for the platform-specific Mknod API.
++}
++
++func mknodInRoot(root *os.Root, path string, mode uint32, dev uint64) error {
++	abs, err := fsRootPath(root.Name(), path)
++	if err != nil {
++		return err
++	}
++	return unix.Mknod(abs, mode, int(dev)) // #nosec G115 -- Required conversion for the platform-specific Mknod API.
++}
+--- a/vendor/github.com/moby/go-archive/dev_freebsd.go
++++ b/vendor/github.com/moby/go-archive/dev_freebsd.go
+@@ -5 +5,6 @@
+-import "golang.org/x/sys/unix"
++import (
++	"os"
++	"path/filepath"
++
++	"golang.org/x/sys/unix"
++)
+@@ -9,0 +15,10 @@
++
++func mknodInRoot(root *os.Root, path string, mode uint32, dev uint64) error {
++	parent, err := root.OpenFile(filepath.Dir(path), os.O_RDONLY|unix.O_DIRECTORY, 0)
++	if err != nil {
++		return err
++	}
++	defer parent.Close()
++
++	return unix.Mknodat(int(parent.Fd()), filepath.Base(path), mode, dev)
++}
+--- a/vendor/github.com/moby/go-archive/dev_unix.go
++++ b/vendor/github.com/moby/go-archive/dev_unix.go
+@@ -1 +1 @@
+-//go:build !windows && !freebsd
++//go:build !darwin && !freebsd && !windows
+@@ -5 +5,6 @@
+-import "golang.org/x/sys/unix"
++import (
++	"os"
++	"path/filepath"
++
++	"golang.org/x/sys/unix"
++)
+@@ -8 +13 @@
+-	return unix.Mknod(path, mode, int(dev))
++	return unix.Mknod(path, mode, int(dev)) // #nosec G115 -- Required conversion for the platform-specific Mknod API.
+@@ -9,0 +15,10 @@
++
++func mknodInRoot(root *os.Root, path string, mode uint32, dev uint64) error {
++	parent, err := root.OpenFile(filepath.Dir(path), os.O_RDONLY|unix.O_DIRECTORY, 0)
++	if err != nil {
++		return err
++	}
++	defer parent.Close()
++
++	return unix.Mknodat(int(parent.Fd()), filepath.Base(path), mode, int(dev)) // #nosec G115 -- Required conversion for the platform-specific Mknod API.
++}
+--- a/vendor/github.com/moby/go-archive/diff.go
++++ b/vendor/github.com/moby/go-archive/diff.go
+@@ -9,0 +10 @@
++	"path"
+@@ -11 +11,0 @@
+-	"runtime"
+@@ -22,0 +23,6 @@
++	root, err := os.OpenRoot(dest)
++	if err != nil {
++		return 0, err
++	}
++	defer root.Close()
++
+@@ -25 +31,3 @@
+-	var dirs []*tar.Header
++	var dirs []unpackedDir
++	// unpackedPaths tracks root-relative paths already written in this layer
++	// so that the AUFS opaque-whiteout walk knows which paths to preserve.
+@@ -30,3 +37,0 @@
+-	}
+-	if options.ExcludePatterns == nil {
+-		options.ExcludePatterns = []string{}
+@@ -51,22 +56,16 @@
+-		// Normalize name, for safety and for a simple is-root check
+-		hdr.Name = filepath.Clean(hdr.Name)
+-
+-		// Windows does not support filenames with colons in them. Ignore
+-		// these files. This is not a problem though (although it might
+-		// appear that it is). Let's suppose a client is running docker pull.
+-		// The daemon it points to is Windows. Would it make sense for the
+-		// client to be doing a docker pull Ubuntu for example (which has files
+-		// with colons in the name under /usr/share/man/man3)? No, absolutely
+-		// not as it would really only make sense that they were pulling a
+-		// Windows image. However, for development, it is necessary to be able
+-		// to pull Linux images which are in the repository.
+-		//
+-		// TODO Windows. Once the registry is aware of what images are Windows-
+-		// specific or Linux-specific, this warning should be changed to an error
+-		// to cater for the situation where someone does manage to upload a Linux
+-		// image but have it tagged as Windows inadvertently.
+-		if runtime.GOOS == "windows" {
+-			if strings.Contains(hdr.Name, ":") {
+-				log.G(context.TODO()).Warnf("Windows: Ignoring %s (is this a Linux image?)", hdr.Name)
+-				continue
+-			}
++		// Strip a leading "/" so absolute entries stay root-relative, and
++		// normalize the POSIX tar path. Skip entries referring to the extraction
++		// root and reject paths that escape it.
++		name := path.Clean(strings.TrimLeft(hdr.Name, "/"))
++		if name == "." {
++			continue
++		}
++		if !filepath.IsLocal(name) {
++			return 0, breakoutError(fmt.Errorf("invalid entry name %q", hdr.Name))
++		}
++		hdr.Name = name
++
++		// Skip entries whose name (or hardlink target) Windows cannot represent.
++		if err := unrepresentableOnWindows(hdr); err != nil {
++			log.G(context.TODO()).Warnf("Windows: ignoring entry: %v", err)
++			continue
+@@ -76 +75 @@
+-		err = createImpliedDirectories(dest, hdr, options)
++		err = createImpliedDirectories(root, hdr, options)
+@@ -87 +86 @@
+-				basename := filepath.Base(hdr.Name)
++				basename := path.Base(hdr.Name)
+@@ -95,2 +94,8 @@
+-				if err := createTarFile(filepath.Join(aufsTempdir, basename), dest, hdr, tr, options); err != nil {
+-					return 0, err
++				aufsRoot, err := os.OpenRoot(aufsTempdir)
++				if err != nil {
++					return 0, err
++				}
++				cerr := createTarFile(aufsRoot, basename, hdr, tr, options)
++				_ = aufsRoot.Close()
++				if cerr != nil {
++					return 0, cerr
+@@ -104,12 +109,5 @@
+-		// #nosec G305 -- The joined path is guarded against path traversal.
+-		path := filepath.Join(dest, hdr.Name)
+-		rel, err := filepath.Rel(dest, path)
+-		if err != nil {
+-			return 0, err
+-		}
+-
+-		// Note as these operations are platform specific, so must the slash be.
+-		if strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+-			return 0, breakoutError(fmt.Errorf("%q is outside of %q", hdr.Name, dest))
+-		}
+-		base := filepath.Base(path)
++		// dstPath is the native (host-separator) form of the entry name,
++		// used at all filesystem boundaries (os.Root methods, fsRootPath).
++		// The tar-header name (hdr.Name) is POSIX, so convert it here.
++		dstPath := filepath.FromSlash(hdr.Name)
++		base := filepath.Base(dstPath)
+@@ -118 +116 @@
+-			dir := filepath.Dir(path)
++			dir := filepath.Dir(dstPath)
+@@ -120,5 +118,15 @@
+-				_, err := os.Lstat(dir)
+-				if err != nil {
+-					return 0, err
+-				}
+-				err = filepath.WalkDir(dir, func(path string, info os.DirEntry, err error) error {
++				_, err := root.Lstat(dir)
++				if err != nil {
++					return 0, err
++				}
++				// Walk the absolute directory so we can call os.RemoveAll on
++				// paths outside the walk callback's reach, then convert each
++				// walked path back to a root-relative name for the
++				// unpackedPaths check.
++				// fsRootPath walks each path component and bounds any symlinks
++				// within the root to prevent TOCTOU symlink attacks.
++				absDir, err := fsRootPath(root.Name(), dir)
++				if err != nil {
++					return 0, err
++				}
++				err = filepath.WalkDir(absDir, func(p string, info os.DirEntry, err error) error {
+@@ -127 +135 @@
+-							err = nil // parent was deleted
++							return nil // parent was deleted
+@@ -131 +139 @@
+-					if path == dir {
++					if p == absDir {
+@@ -134,2 +142,9 @@
+-					if _, exists := unpackedPaths[path]; !exists {
+-						return os.RemoveAll(path)
++					rel, err := filepath.Rel(root.Name(), p)
++					if err != nil {
++						return err
++					}
++
++					// unpackedPaths is keyed by root-relative slash paths; convert
++					// filepath.WalkDir's native path before looking it up.
++					if _, exists := unpackedPaths[filepath.ToSlash(rel)]; !exists {
++						return root.RemoveAll(rel)
+@@ -145 +160 @@
+-				if err := os.RemoveAll(originalPath); err != nil {
++				if err := root.RemoveAll(originalPath); err != nil {
+@@ -150 +165 @@
+-			// If path exits we almost always just want to remove and replace it.
++			// If dstPath exists we almost always just want to remove and replace it.
+@@ -154 +169 @@
+-			if fi, err := os.Lstat(path); err == nil {
++			if fi, err := root.Lstat(dstPath); err == nil {
+@@ -156 +171 @@
+-					if err := os.RemoveAll(path); err != nil {
++					if err := root.RemoveAll(dstPath); err != nil {
+@@ -167,2 +182,2 @@
+-			if hdr.Typeflag == tar.TypeLink && strings.HasPrefix(filepath.Clean(hdr.Linkname), WhiteoutLinkDir) {
+-				linkBasename := filepath.Base(hdr.Linkname)
++			if hdr.Typeflag == tar.TypeLink && strings.HasPrefix(path.Clean(hdr.Linkname), WhiteoutLinkDir) {
++				linkBasename := path.Base(hdr.Linkname)
+@@ -185 +200 @@
+-			if err := createTarFile(path, dest, srcHdr, srcData, options); err != nil {
++			if err := createTarFile(root, dstPath, srcHdr, srcData, options); err != nil {
+@@ -192,10 +207,10 @@
+-				dirs = append(dirs, hdr)
+-			}
+-			unpackedPaths[path] = struct{}{}
+-		}
+-	}
+-
+-	for _, hdr := range dirs {
+-		// #nosec G305 -- The header was checked for path traversal before it was appended to the dirs slice.
+-		path := filepath.Join(dest, hdr.Name)
+-		if err := chtimes(path, hdr.AccessTime, hdr.ModTime); err != nil {
++				dirs = append(dirs, unpackedDir{hdr: hdr, name: dstPath})
++			}
++			// unpackedPaths is keyed by the POSIX (forward-slash) name so it
++			// matches the ToSlash'd lookup in the opaque-whiteout walk above.
++			unpackedPaths[hdr.Name] = struct{}{}
++		}
++	}
++
++	for _, d := range dirs {
++		if err := chtimes(root, d.name, boundTime(latestTime(d.hdr.AccessTime, d.hdr.ModTime)), boundTime(d.hdr.ModTime)); err != nil {
+--- a/vendor/github.com/moby/go-archive/example_changes.go
++++ b/vendor/github.com/moby/go-archive/example_changes.go
+@@ -0,0 +1,97 @@
++//go:build ignore
++
++// Simple tool to create an archive stream from an old and new directory
++//
++// By default it will stream the comparison of two temporary directories with junk files
++package main
++
++import (
++	"flag"
++	"fmt"
++	"io"
++	"os"
++	"path"
++
++	"github.com/sirupsen/logrus"
++
++	"github.com/moby/go-archive"
++)
++
++var (
++	flDebug  = flag.Bool("D", false, "debugging output")
++	flNewDir = flag.String("newdir", "", "")
++	flOldDir = flag.String("olddir", "", "")
++	log      = log.G(ctx).New()
++)
++
++func main() {
++	flag.Usage = func() {
++		fmt.Println("Produce a tar from comparing two directory paths. By default a demo tar is created of around 200 files (including hardlinks)")
++		fmt.Printf("%s [OPTIONS]\n", os.Args[0])
++		flag.PrintDefaults()
++	}
++	flag.Parse()
++	log.Out = os.Stderr
++	if (len(os.Getenv("DEBUG")) > 0) || *flDebug {
++		log.G(ctx).SetLevel(logrus.DebugLevel)
++	}
++	var newDir, oldDir string
++
++	if len(*flNewDir) == 0 {
++		var err error
++		newDir, err = os.MkdirTemp("", "docker-test-newDir")
++		if err != nil {
++			log.Fatal(err)
++		}
++		defer os.RemoveAll(newDir)
++		if _, err := prepareUntarSourceDirectory(100, newDir, true); err != nil {
++			log.Fatal(err)
++		}
++	} else {
++		newDir = *flNewDir
++	}
++
++	if len(*flOldDir) == 0 {
++		oldDir, err := os.MkdirTemp("", "docker-test-oldDir")
++		if err != nil {
++			log.Fatal(err)
++		}
++		defer os.RemoveAll(oldDir)
++	} else {
++		oldDir = *flOldDir
++	}
++
++	changes, err := archive.ChangesDirs(newDir, oldDir)
++	if err != nil {
++		log.Fatal(err)
++	}
++
++	a, err := archive.ExportChanges(newDir, changes)
++	if err != nil {
++		log.Fatal(err)
++	}
++	defer a.Close()
++
++	i, err := io.Copy(os.Stdout, a)
++	if err != nil && !errors.Is(err, io.EOF) {
++		log.Fatal(err)
++	}
++	fmt.Fprintf(os.Stderr, "wrote archive of %d bytes", i)
++}
++
++func prepareUntarSourceDirectory(numberOfFiles int, targetPath string, makeLinks bool) (int, error) {
++	fileData := []byte("fooo")
++	for n := 0; n < numberOfFiles; n++ {
++		fileName := fmt.Sprintf("file-%d", n)
++		if err := os.WriteFile(path.Join(targetPath, fileName), fileData, 0o700); err != nil {
++			return 0, err
++		}
++		if makeLinks {
++			if err := os.Link(path.Join(targetPath, fileName), path.Join(targetPath, fileName+"-link")); err != nil {
++				return 0, err
++			}
++		}
++	}
++	totalSize := numberOfFiles * len(fileData)
++	return totalSize, nil
++}
+--- a/vendor/github.com/moby/go-archive/rootpath.go
++++ b/vendor/github.com/moby/go-archive/rootpath.go
+@@ -0,0 +1,112 @@
++/*
++   Copyright The containerd Authors.
++
++   Licensed under the Apache License, Version 2.0 (the "License");
++   you may not use this file except in compliance with the License.
++   You may obtain a copy of the License at
++
++       http://www.apache.org/licenses/LICENSE-2.0
++
++   Unless required by applicable law or agreed to in writing, software
++   distributed under the License is distributed on an "AS IS" BASIS,
++   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++   See the License for the specific language governing permissions and
++   limitations under the License.
++*/
++
++package archive
++
++import (
++	"errors"
++	"os"
++	"path/filepath"
++)
++
++var errTooManyLinks = errors.New("too many links")
++
++// fsRootPath joins a path with a root, evaluating and bounding any
++// symlink to the root directory.
++func fsRootPath(root, path string) (string, error) {
++	if path == "" {
++		return root, nil
++	}
++	var linksWalked int // to protect against cycles
++	for {
++		i := linksWalked
++		newpath, err := walkLinks(root, path, &linksWalked)
++		if err != nil {
++			return "", err
++		}
++		path = newpath
++		if i == linksWalked {
++			newpath = filepath.Join(string(os.PathSeparator), newpath)
++			if path == newpath {
++				return filepath.Join(root, newpath), nil
++			}
++			path = newpath
++		}
++	}
++}
++
++func walkLink(root, path string, linksWalked *int) (newpath string, islink bool, err error) {
++	if *linksWalked > 255 {
++		return "", false, errTooManyLinks
++	}
++
++	path = filepath.Join(string(os.PathSeparator), path)
++	if path == string(os.PathSeparator) {
++		return path, false, nil
++	}
++	realPath := filepath.Join(root, path)
++
++	fi, err := os.Lstat(realPath)
++	if err != nil {
++		// If path does not yet exist, treat as non-symlink
++		if os.IsNotExist(err) {
++			return path, false, nil
++		}
++		return "", false, err
++	}
++	if fi.Mode()&os.ModeSymlink == 0 {
++		return path, false, nil
++	}
++	newpath, err = os.Readlink(realPath)
++	if err != nil {
++		return "", false, err
++	}
++	*linksWalked++
++	return newpath, true, nil
++}
++
++func walkLinks(root, path string, linksWalked *int) (string, error) {
++	switch dir, file := filepath.Split(path); {
++	case dir == "":
++		newpath, _, err := walkLink(root, file, linksWalked)
++		return newpath, err
++	case file == "":
++		if os.IsPathSeparator(dir[len(dir)-1]) {
++			if dir == string(os.PathSeparator) {
++				return dir, nil
++			}
++			return walkLinks(root, dir[:len(dir)-1], linksWalked)
++		}
++		newpath, _, err := walkLink(root, dir, linksWalked)
++		return newpath, err
++	default:
++		newdir, err := walkLinks(root, dir, linksWalked)
++		if err != nil {
++			return "", err
++		}
++		newpath, islink, err := walkLink(root, filepath.Join(newdir, file), linksWalked)
++		if err != nil {
++			return "", err
++		}
++		if !islink {
++			return newpath, nil
++		}
++		if filepath.IsAbs(newpath) {
++			return newpath, nil
++		}
++		return filepath.Join(newdir, newpath), nil
++	}
++}
+--- a/vendor/github.com/moby/go-archive/sequential_other.go
++++ b/vendor/github.com/moby/go-archive/sequential_other.go
+@@ -0,0 +1,6 @@
++//go:build !windows
++
++package archive
++
++// windows_O_FILE_FLAG_SEQUENTIAL_SCAN is not supported on go < 1.26.
++const windows_O_FILE_FLAG_SEQUENTIAL_SCAN = 0
+--- a/vendor/github.com/moby/go-archive/sequential_windows_go126.go
++++ b/vendor/github.com/moby/go-archive/sequential_windows_go126.go
+@@ -0,0 +1,9 @@
++//go:build windows && go1.26
++
++package archive
++
++// windows_O_FILE_FLAG_SEQUENTIAL_SCAN matches [golang.org/x/sys/windows.O_FILE_FLAG_SEQUENTIAL_SCAN].
++// Starting in Go 1.26, os.OpenFile supports passing this flag through.
++//
++// TODO(thaJeztah): use windows.O_FILE_FLAG_SEQUENTIAL_SCAN once we drop Go <1.26.
++const windows_O_FILE_FLAG_SEQUENTIAL_SCAN = 0x08000000
+--- a/vendor/github.com/moby/go-archive/sequential_windows_pre126.go
++++ b/vendor/github.com/moby/go-archive/sequential_windows_pre126.go
+@@ -0,0 +1,6 @@
++//go:build windows && !go1.26
++
++package archive
++
++// windows_O_FILE_FLAG_SEQUENTIAL_SCAN is not supported on go < 1.26.
++const windows_O_FILE_FLAG_SEQUENTIAL_SCAN = 0
+--- a/vendor/github.com/moby/go-archive/tarheader/tarheader.go
++++ b/vendor/github.com/moby/go-archive/tarheader/tarheader.go
+@@ -35 +35 @@
+-func (fi nosysFileInfo) Sys() interface{} {
++func (fi nosysFileInfo) Sys() any {
+--- a/vendor/github.com/moby/go-archive/tarheader/tarheader_unix.go
++++ b/vendor/github.com/moby/go-archive/tarheader/tarheader_unix.go
+@@ -39,4 +39,5 @@
+-	if s.Mode&unix.S_IFBLK != 0 ||
+-		s.Mode&unix.S_IFCHR != 0 {
+-		hdr.Devmajor = int64(unix.Major(uint64(s.Rdev))) //nolint: unconvert
+-		hdr.Devminor = int64(unix.Minor(uint64(s.Rdev))) //nolint: unconvert
++	if s.Mode&unix.S_IFBLK != 0 || s.Mode&unix.S_IFCHR != 0 {
++		// #nosec G115 -- Rdev type varies by platform.
++		rdev := uint64(s.Rdev) //nolint:unconvert // Rdev type varies by platform.
++		hdr.Devmajor = int64(unix.Major(rdev))
++		hdr.Devminor = int64(unix.Minor(rdev))
+--- a/vendor/github.com/moby/go-archive/time.go
++++ b/vendor/github.com/moby/go-archive/time.go
+@@ -24,0 +25,4 @@
++// boundTime returns t if it falls within the range supported by os.Chtimes.
++// Times before the Unix epoch (minTime) or after the end of Unix time
++// (maxTime) are replaced with minTime, as os.Chtimes has undefined behavior
++// outside that range.
+--- a/vendor/github.com/moby/go-archive/time_nonwindows.go
++++ b/vendor/github.com/moby/go-archive/time_nonwindows.go
+@@ -5,0 +6 @@
++	"errors"
+@@ -6,0 +8,4 @@
++	"path"
++	"path/filepath"
++	"strings"
++	"syscall"
+@@ -12,6 +17,38 @@
+-// chtimes changes the access time and modified time of a file at the given path.
+-// If the modified time is prior to the Unix Epoch (unixMinTime), or after the
+-// end of Unix Time (unixEpochTime), os.Chtimes has undefined behavior. In this
+-// case, Chtimes defaults to Unix Epoch, just in case.
+-func chtimes(name string, atime time.Time, mtime time.Time) error {
+-	return os.Chtimes(name, atime, mtime)
++// chtimes changes the access and modification time of a file at the given
++// path relative to root.
++//
++// Callers must use boundTime to ensure timestamps are within the range
++// supported by os.Chtimes.
++func chtimes(root *os.Root, name string, atime, mtime time.Time) error {
++	return root.Chtimes(name, atime, mtime)
++}
++
++func lchtimes(root *os.Root, name string, atime, mtime time.Time) error {
++	dir, base := path.Split(filepath.ToSlash(name))
++	if base == "" {
++		return &os.PathError{Op: "lchtimes", Path: name, Err: syscall.EINVAL}
++	}
++
++	dir = strings.TrimSuffix(dir, "/")
++	if dir == "" {
++		dir = "."
++	}
++
++	parent, err := root.Open(dir)
++	if err != nil {
++		return err
++	}
++	defer parent.Close()
++
++	utimes := [2]unix.Timespec{
++		timeToTimespec(atime),
++		timeToTimespec(mtime),
++	}
++	// #nosec G115 -- ignore integer overflow conversion for parent.Fd
++	if err := unix.UtimesNanoAt(int(parent.Fd()), base, utimes[:], unix.AT_SYMLINK_NOFOLLOW); err != nil {
++		if errors.Is(err, unix.ENOSYS) {
++			return nil
++		}
++		return &os.PathError{Op: "lchtimes", Path: name, Err: err}
++	}
++	return nil
+@@ -30,12 +66,0 @@
+-
+-func lchtimes(name string, atime time.Time, mtime time.Time) error {
+-	utimes := [2]unix.Timespec{
+-		timeToTimespec(atime),
+-		timeToTimespec(mtime),
+-	}
+-	err := unix.UtimesNanoAt(unix.AT_FDCWD, name, utimes[0:], unix.AT_SYMLINK_NOFOLLOW)
+-	if err != nil && err != unix.ENOSYS {
+-		return err
+-	}
+-	return err
+-}
+--- a/vendor/github.com/moby/go-archive/time_windows.go
++++ b/vendor/github.com/moby/go-archive/time_windows.go
+@@ -3,0 +4 @@
++	"errors"
+@@ -4,0 +6 @@
++	"path/filepath"
+@@ -5,0 +8 @@
++	"unsafe"
+@@ -10,6 +13,11 @@
+-func chtimes(name string, atime time.Time, mtime time.Time) error {
+-	if err := os.Chtimes(name, atime, mtime); err != nil {
+-		return err
+-	}
+-
+-	pathp, err := windows.UTF16PtrFromString(name)
++// chtimes changes the access and modification time of a file at the given
++// path relative to root.
++//
++// Symlink entries are handled separately through lchtimes. The final path
++// component is expected not to be a reparse point; if one is encountered,
++// chtimes returns an error.
++//
++// Callers must use boundTime to ensure timestamps are within the range
++// supported by os.Chtimes.
++func chtimes(root *os.Root, name string, atime, mtime time.Time) error {
++	parent, err := root.OpenFile(filepath.Dir(name), os.O_RDONLY, 0)
+@@ -19,3 +27,16 @@
+-	h, err := windows.CreateFile(pathp,
+-		windows.FILE_WRITE_ATTRIBUTES, windows.FILE_SHARE_WRITE, nil,
+-		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
++	defer parent.Close()
++
++	// Symlink entries are handled by lchtimes. The destination for all
++	// chtimes callers is therefore expected not to be a reparse point.
++	//
++	// Do not follow the final component: if it was concurrently replaced
++	// with a reparse point, fail instead of updating its target.
++	return chtimesAt(parent, filepath.Base(name), atime, mtime, true)
++}
++
++func lchtimes(root *os.Root, name string, atime time.Time, mtime time.Time) error {
++	return nil
++}
++
++func chtimesAt(parent *os.File, name string, atime, mtime time.Time, noFollow bool) error {
++	h, err := openForWriteAttributesAt(windows.Handle(parent.Fd()), name, noFollow)
+@@ -22,0 +44,5 @@
++		if noFollow && errors.Is(err, windows.STATUS_REPARSE_POINT_ENCOUNTERED) {
++			// Encountering a reparse point when noFollow is requested is unexpected.
++			// Treat it as a potential breakout to fail extraction safely.
++			return breakoutError(err)
++		}
+@@ -25,3 +51,8 @@
+-	defer windows.Close(h)
+-	c := windows.NsecToFiletime(mtime.UnixNano())
+-	return windows.SetFileTime(h, &c, nil, nil)
++	defer func() { _ = windows.Close(h) }()
++
++	var (
++		creationTime     = windows.NsecToFiletime(mtime.UnixNano())
++		accessTime       = windows.NsecToFiletime(atime.UnixNano())
++		modificationTime = windows.NsecToFiletime(mtime.UnixNano())
++	)
++	return windows.SetFileTime(h, &creationTime, &accessTime, &modificationTime)
+@@ -30,2 +61,50 @@
+-func lchtimes(name string, atime time.Time, mtime time.Time) error {
+-	return nil
++// openForWriteAttributesAt opens name relative to parent with permission to
++// modify its file attributes. If noFollow is true, it does not follow reparse
++// points.
++//
++// This implementation is based on Go's internal Windows Openat support:
++//
++//	https://github.com/golang/go/blob/go1.26.0/src/internal/syscall/windows/at_windows.go
++//
++// It is used by os.Root's Windows implementation for root-relative filesystem
++// operations:
++//
++//	https://github.com/golang/go/blob/go1.26.0/src/os/root_windows.go
++//
++// Keep this implementation aligned with the upstream code until an equivalent
++// operation is available from golang.org/x/sys/windows.
++func openForWriteAttributesAt(parent windows.Handle, name string, noFollow bool) (windows.Handle, error) {
++	name16, err := windows.UTF16FromString(name)
++	if err != nil {
++		return windows.InvalidHandle, err
++	}
++
++	attrs := uint32(windows.OBJ_CASE_INSENSITIVE)
++	if noFollow {
++		attrs |= windows.OBJ_DONT_REPARSE
++	}
++
++	var handle windows.Handle
++	err = windows.NtCreateFile(
++		&handle,
++		windows.SYNCHRONIZE|windows.FILE_WRITE_ATTRIBUTES,
++		&windows.OBJECT_ATTRIBUTES{
++			Length:        uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})),
++			RootDirectory: parent,
++			ObjectName: &windows.NTUnicodeString{
++				Length:        uint16((len(name16) - 1) * 2), // #nosec G115 -- Length is USHORT by definition. A Windows path component cannot exceed uint16 bytes.
++				MaximumLength: uint16(len(name16) * 2),       // #nosec G115 -- MaximumLength is USHORT by definition. A Windows path component cannot exceed uint16 bytes.
++				Buffer:        &name16[0],
++			},
++			Attributes: attrs,
++		},
++		&windows.IO_STATUS_BLOCK{},
++		nil,
++		windows.FILE_ATTRIBUTE_NORMAL,
++		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
++		windows.FILE_OPEN,
++		windows.FILE_OPEN_FOR_BACKUP_INTENT|windows.FILE_SYNCHRONOUS_IO_NONALERT,
++		0, // EA buffer
++		0, // EA length
++	)
++	return handle, err
+--- a/vendor/github.com/moby/go-archive/xattr_supported.go
++++ b/vendor/github.com/moby/go-archive/xattr_supported.go
+@@ -16 +16 @@
+-func lgetxattr(path string, attr string) ([]byte, error) {
++func lgetxattr(filePath string, attr string) ([]byte, error) {
+@@ -19 +19 @@
+-	sz, err := unix.Lgetxattr(path, attr, dest)
++	sz, err := unix.Lgetxattr(filePath, attr, dest)
+@@ -23 +23 @@
+-		sz, err = unix.Lgetxattr(path, attr, []byte{})
++		sz, err = unix.Lgetxattr(filePath, attr, []byte{})
+@@ -25 +25 @@
+-			return nil, wrapPathError("lgetxattr", path, attr, err)
++			return nil, wrapPathError("lgetxattr", filePath, attr, err)
+@@ -28 +28 @@
+-		sz, err = unix.Lgetxattr(path, attr, dest)
++		sz, err = unix.Lgetxattr(filePath, attr, dest)
+@@ -35 +35 @@
+-		return nil, wrapPathError("lgetxattr", path, attr, err)
++		return nil, wrapPathError("lgetxattr", filePath, attr, err)
+@@ -43,2 +43,2 @@
+-func lsetxattr(path string, attr string, data []byte, flags int) error {
+-	return wrapPathError("lsetxattr", path, attr, unix.Lsetxattr(path, attr, data, flags))
++func lsetxattr(filePath string, attr string, data []byte, flags int) error {
++	return wrapPathError("lsetxattr", filePath, attr, unix.Lsetxattr(filePath, attr, data, flags))
+@@ -47 +47 @@
+-func wrapPathError(op, path, attr string, err error) error {
++func wrapPathError(op, filePath, attr string, err error) error {
+@@ -51 +51 @@
+-	return &fs.PathError{Op: op, Path: path, Err: fmt.Errorf("xattr %q: %w", attr, err)}
++	return &fs.PathError{Op: op, Path: filePath, Err: fmt.Errorf("xattr %q: %w", attr, err)}
+--- a/vendor/modules.txt
++++ b/vendor/modules.txt
+@@ -815,2 +815,2 @@
+-# github.com/moby/go-archive v0.2.0
+-## explicit; go 1.23.0
++# github.com/moby/go-archive v0.3.0
++## explicit; go 1.25

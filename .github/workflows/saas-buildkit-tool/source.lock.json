@@ -1,39 +1,202 @@
 {
-  "schema": 1,
+  "schema": 2,
   "repository": "moby/buildkit",
-  "tag": "v0.30.0",
-  "commit": "dd2170e156c9633da1b2d1a58a6188e3f7d36fa4",
-  "tree": "56995446fa6365c222f773228de5e160b60cfb4e",
-  "source_epoch": 1778672372,
-  "archive_sha256": "b05de5b707df2ae3a294d4dd43983f26d059e0a46e5636af8c481ad88e9e64e6",
-  "archive_bytes": 11851305,
+  "tag": "v0.35.1",
+  "commit": "412cc86ad3c4252b82e929f9b1b1ad167376ded8",
+  "tree": "0fab005f7f3a11a7f3ec6d986b49322e718fc7e9",
+  "source_epoch": 1795108140,
+  "archive_sha256": "dcfad1c3aa729b45fdd1bbd9fb0f35ccf4ebb92a07c4869842cd3dc71018215e",
+  "archive_bytes": 12371871,
   "source_files": {
-    "go.mod": "fef46a459141e683ab4b1d8ab808671efc5eb83876ade08a13469a22942e9afe",
-    "go.sum": "2c71fc1f9585b0e10871c70a7be8041f623e83171eab671f00631827381e9415",
-    "vendor/modules.txt": "09021573f7a21d8539635852a22430d43ec5f924af87365b02748f6fe9a65d83",
-    "util/rootless/specconv/specconv_linux.go": "e66cf9051fc5a750983e1efefda9c415162592ff6d89fbef7435484ae1c754a4",
-    "executor/runcexecutor/executor.go": "0c931880f21b521f39037e0270b9526f64846cdccebd55dd597533a98777384b",
-    "executor/containerdexecutor/executor_unix.go": "243171844397e23d720c133fc39c3e83c4f26aaa8a32452e3a7d9d08967a2ad4",
-    "vendor/github.com/moby/sys/user/lookup_unix.go": "6b9caaf7be4a17bc7b24c601f7237145cf18410e1ee3b293846a5d2b31affdee",
-    "vendor/github.com/moby/sys/user/user.go": "d2d8d51ea8d05cbd72fd2fc8e4abea94d0643d228745bba436eac0cad8b106cb",
-    "vendor/github.com/containerd/containerd/v2/pkg/oci/mounts.go": "031b052cbe2b6e420183a207f7dffa0075291fb4b9fa89b8899c41f673d9febc",
-    "Dockerfile": "d10a9d5e31835e410681f0d2f1e13c0438003259ba3ad790fd6deef360590638"
+    "go.mod": "74b7838530f9bb06f831bee3f025ee9a3351b60eb15afc9b9107f953b4f42110",
+    "go.sum": "20ea411a6cd10b0a4d2bab612c60a0c67ac52a8d308afdad3bbb22c2dd0242ee",
+    "util/rootless/specconv/specconv_linux.go": "b578dea310ce9b1b828a2fa22aaf5425f5120f61af4c85ba5827bbbe384c152e",
+    "vendor/github.com/moby/go-archive/.golangci.yml": "fcd186dd15bb6d19ef72777394ff8417b8da9adaf48207e9d83b044715d50104",
+    "vendor/github.com/moby/go-archive/archive.go": "a7212543fb6dd66ee5b2a94bbbf15e430b938a3e42bb515244288509e2b1f38a",
+    "vendor/github.com/moby/go-archive/archive_linux.go": "dfe9e7dd3988eb6877b14248457596e639fab17c1e28795a011456c53810bfc6",
+    "vendor/github.com/moby/go-archive/archive_unix.go": "89b7f3595ecce45ca1db663cbfb8a230e36956c52b573594422b2603a99f70d3",
+    "vendor/github.com/moby/go-archive/archive_windows.go": "c731108b7d44fac865f925afeed6733e705dc0ef67dd95a39be785249e02d01d",
+    "vendor/github.com/moby/go-archive/changes.go": "81c7f9572df4bc1f4d5ab16ce3098cd06860b0d8cc0e06e325ed7cc17c359c1a",
+    "vendor/github.com/moby/go-archive/changes_linux.go": "81d219c9e2c160f5259c05b4d2f5a56f83bc2248534492b199c6c612e6a887df",
+    "vendor/github.com/moby/go-archive/changes_other.go": "0d62d26bc57a6b9fa3b49a7b1b599fb7358685910e3c62c3ab73e9b597726746",
+    "vendor/github.com/moby/go-archive/chrootarchive/archive.go": "35caa1f365cb4586bfe7be7457a92d2b0c042681d0d86c97bd3b543cdacf58f7",
+    "vendor/github.com/moby/go-archive/chrootarchive/archive_unix_nolinux.go": "d54eb9c885a5b7bc37a014f06ae5e55f7b4e5f1ad605a95464410e06769ad8b2",
+    "vendor/github.com/moby/go-archive/chrootarchive/diff_unix.go": "aedcd864c76ea4c4dec0c6e162be332e6a24fc4fd9a2b997eb144bc0e94296f5",
+    "vendor/github.com/moby/go-archive/compression/compression.go": "1817ae33e5d990db485ffd812f981169f2eed37d72e70f6a58e9dd44f98b45ed",
+    "vendor/github.com/moby/go-archive/copy.go": "45403634f271c4326b48aa170928366a0d1f97936b12e67c305d5044023ed00e",
+    "vendor/github.com/moby/go-archive/dev_freebsd.go": "00a660a6a62981d1109832ac59104313d18ee32ec5582687ed622492c25d7806",
+    "vendor/github.com/moby/go-archive/dev_unix.go": "f3c08cf16b2fe802d70a70261df8e2d7c36ae03a69b6fbc9768ad9b7d521b64f",
+    "vendor/github.com/moby/go-archive/diff.go": "7c9b8e0f546c627a4b82fcc2a2d05b6382113fe6662bdbb69c7b5d598dc66d7a",
+    "vendor/github.com/moby/go-archive/tarheader/tarheader.go": "4c167ed86227c75eeb9ebc480cda8220533951193736394767fef558ce196d25",
+    "vendor/github.com/moby/go-archive/tarheader/tarheader_unix.go": "99035715e80d37393799da4e5ccf2afcb6c4cd9cf2b2aa8124af55c60abfcd92",
+    "vendor/github.com/moby/go-archive/time.go": "9e13843c81a131b13e749ccbc0613c7ea49fcda9a91f40e1a9970a9ce69b4005",
+    "vendor/github.com/moby/go-archive/time_nonwindows.go": "71e475dfc93a92df15734584c05068fb0db23784355819f8d06ecc78357805d8",
+    "vendor/github.com/moby/go-archive/time_windows.go": "4a68524d89f6976b7290dd16ed7d01775e3fd87b8dff06d84842ad27f2fd8676",
+    "vendor/github.com/moby/go-archive/xattr_supported.go": "ca38acbd566db3f6b0c290bd73ab699b8d5bef76287b3b5db8ae24c2679cf0d6",
+    "vendor/modules.txt": "0c101bbf1ef8be715eff61adf29899ea4a7f7cf793b1a302fc86b797b24f46c5"
   },
-  "patch_sha256": "c50ee284ce01c77ec7421321294ece0849288c0ffd0239de9e13b743811e92d9",
+  "patch_sha256": "0206b606cbfdaf4b93fae6c2fc22e44ae40908be68fd168f4a24e3618941415f",
   "patched_files": {
-    "util/rootless/specconv/specconv_linux.go": "34fd8e6ef820e0585a34e485c6703b7f3818ad513c5944ecf6f719a05560bfa2",
-    "util/rootless/specconv/specconv_linux_test.go": "505df6add7aca55e4b74a4b3e254e7812a567804b19bdc3d7537509af76f6a3b"
+    "go.mod": "1637ce44a6a3b2e9be851286a14af31d2b52cf6306940acb447d0e7df30e3b84",
+    "go.sum": "4131b133bd1e0f618b9045c5d7c6b4ade71e3076f98ced4e4888020c3283b137",
+    "util/rootless/specconv/specconv_linux.go": "b9b1799be2a67d35dbf73494ada1d5a2216bcea0a81bce879ca73826a55aabfa",
+    "util/rootless/specconv/specconv_linux_test.go": "505df6add7aca55e4b74a4b3e254e7812a567804b19bdc3d7537509af76f6a3b",
+    "vendor/github.com/moby/go-archive/.golangci.yml": "214f1c60c694975385b3753b87b22cc2acfbbc7a8c96a5b18db1111547fd51d6",
+    "vendor/github.com/moby/go-archive/archive.go": "01909e88023b832e3ad1a689ab08814c0d198eda3e1d0ae51b878957a893feb8",
+    "vendor/github.com/moby/go-archive/archive_linux.go": "441d8e45b1b4561902b2ced116f51190f075b55bc9b9b401339cf8740a276258",
+    "vendor/github.com/moby/go-archive/archive_unix.go": "d6ea9a6e69770d3153c0520d24197c2ca26fd57731679c7b9f5b4592b7539593",
+    "vendor/github.com/moby/go-archive/archive_windows.go": "0d1246c241c5793c5c8e897456545ccf8c38322ff010afad6998d7ea2fb92357",
+    "vendor/github.com/moby/go-archive/changes.go": "7cb061f90df70e9e4f64cb96fedb85b2d5c5deed73390b6f35e7c47f72f4344b",
+    "vendor/github.com/moby/go-archive/changes_linux.go": "4c11d9690b6914d3dbea7fc4221a7f2958c51861080f5908e669d85feb190fcb",
+    "vendor/github.com/moby/go-archive/changes_other.go": "4e5aba6b7549ae4693dc29d4a070c2f39c1821ba6a929245085e0bae5fb76b50",
+    "vendor/github.com/moby/go-archive/chrootarchive/archive.go": "45722e138cfeacf97adc073ef8cb5ac72b126c595d2c6328a476d6ed5eeebca0",
+    "vendor/github.com/moby/go-archive/chrootarchive/archive_unix_nolinux.go": "f5fd2744e450ff2beb74f300e210415fe4162e043607f0d5f4ce4f894bed26ac",
+    "vendor/github.com/moby/go-archive/chrootarchive/diff_unix.go": "7a410c236c9854ab63ef9cf99684865b7919cd4b258b43da6d7f58fb38b59a47",
+    "vendor/github.com/moby/go-archive/compression/compression.go": "a1c4ffa306fb3c8e862cc26ef4a28c3db3f3d6960bf2a6fd4d251fded517efc3",
+    "vendor/github.com/moby/go-archive/copy.go": "d546a691760af0890e97d458c1adff2f18f02f77f808d8c6c3ecc3642cd20fdd",
+    "vendor/github.com/moby/go-archive/dev_darwin.go": "16c5471e397fdb2f12e94286f253fc3edb8b13446653abff568c470d345b7354",
+    "vendor/github.com/moby/go-archive/dev_freebsd.go": "5d9588f2212ac8b40fada420fba072abcf7ce6c9340d3be9157ab26597b60663",
+    "vendor/github.com/moby/go-archive/dev_unix.go": "84b12823da7cd9b1bf32ff6652800eaada97592a6709ae26827052a605506f34",
+    "vendor/github.com/moby/go-archive/diff.go": "b85ccc212f0ac5f85c04d5e5bd31766a8db20007afaf0b5bf7b0d2fe939a56b8",
+    "vendor/github.com/moby/go-archive/example_changes.go": "42f4a417f2f3f7afbafb0e239a198da661c82f78f5ae02833caa7daf658f6885",
+    "vendor/github.com/moby/go-archive/rootpath.go": "ddcd3c5457e5a28836eb4b85e995465eb38c74f482e874325f6d3df78612d3db",
+    "vendor/github.com/moby/go-archive/sequential_other.go": "eedc79b8814bf8f88ebcaf62b250aa9612b160f3ba9ca2b8a2950ea37b8ab76b",
+    "vendor/github.com/moby/go-archive/sequential_windows_go126.go": "3c8e4c35b72c01b334424abe1bc463901020572964a800a3223fbfef370f8070",
+    "vendor/github.com/moby/go-archive/sequential_windows_pre126.go": "ec194a0e97ade6a5f5585c6c155a29bf7f475de22d976217976c6808372922bf",
+    "vendor/github.com/moby/go-archive/tarheader/tarheader.go": "267b0446f8edef0ef6c636a60d39516d8899742a21ea639a268f338bfaf2804e",
+    "vendor/github.com/moby/go-archive/tarheader/tarheader_unix.go": "913a3476343c4564465e5c8aeb99ff7c6253223fc2105d188532936ed5ecc874",
+    "vendor/github.com/moby/go-archive/time.go": "41d331f2a2735c8e4bc80b209266955e8f22588b2841c3db92fdc3a1143f2c01",
+    "vendor/github.com/moby/go-archive/time_nonwindows.go": "7b66d7e96b79a33cd51a83c4563bbcc348ed6a4e1d016e4757950071dce62b2c",
+    "vendor/github.com/moby/go-archive/time_windows.go": "5743fba0cbce162e25d0b4f81074dc6c5156d487fbb5450dcfd985a109d7c87c",
+    "vendor/github.com/moby/go-archive/xattr_supported.go": "fc7662f1ecba8f762a57d9902544ce256ac339032c110b41b4c9ab0606c540d1",
+    "vendor/modules.txt": "08f73b514c6aea9c55c198ec6760ef1acf8241bc3f9879c39d7c01141cab2435"
   },
-  "go_version": "1.26.5",
+  "go_version": "1.26.11",
   "platform": "linux/amd64",
-  "base_image": "moby/buildkit:v0.30.0-rootless@sha256:d76eb1caecac5733ef7553c1e90a1b21f1bb218cd1142d3553de0747b4a14ba9",
-  "version": "v0.30.0+singleid-devpts.c50ee284ce01",
+  "base_image": "cgr.dev/chainguard/busybox-static@sha256:6aa4ecdae43ad90eb1f9908aa6d1c76004fa37b67226b26f55b40c89169e60b1",
+  "version": "v0.35.1+singleid-vendor.0206b606cbfd",
   "external_component_scope": {
-    "files": 2,
-    "net_added_lines": 185
+    "devpts_files": 2,
+    "devpts_net_added_lines": 185,
+    "whole_patch_files": 33,
+    "whole_patch_added": 1272,
+    "whole_patch_removed": 390,
+    "vendor_module": "github.com/moby/go-archive v0.3.0"
   },
   "syft": {
     "version": "1.54.1",
     "sha256": "c069905b391cc4c20a5ba65ad5c10be2a7ba074f8ea6ad203e24d14e303dad47"
+  },
+  "source_root": "moby-buildkit-412cc86",
+  "source_tree": {
+    "pre_content_canonical_sha256": "6c48d8b37c1b7b93dab8a68469e1037c17589d3b8adb0545537fa49908a910d8",
+    "post_content_canonical_sha256": "a4dd07e86ab1c674b4472e6090daa7ff441e81905c4c66229653c407159f3c0c",
+    "pre_regular_files": 7794,
+    "post_regular_files": 7801,
+    "patch_sha256": "0206b606cbfdaf4b93fae6c2fc22e44ae40908be68fd168f4a24e3618941415f",
+    "symlinks": [
+      {
+        "path": "examples/kube-consistent-hash",
+        "link": "kubernetes/consistenthash",
+        "mode": 511
+      }
+    ]
+  },
+  "go_archive": {
+    "version": "v0.3.0",
+    "commit": "1c23372e409716c3691a540871806083644f348a",
+    "module_sum": "h1:nos4BtzzUIqB406BgQnWGMI4qib9BZ8XUHU+ucv/n1c=",
+    "go_mod_sum": "h1:Npdv43fFqlhZW7Xo8fbm3ZMYFvAGNviUPqX21VERbcE=",
+    "zip_sha256": "6c79c31fd5d73d1e7fd0882b542763582ea6c2498747ba421d7ce9bd0921c5fe"
+  },
+  "go_official": {
+    "json_url": "https://go.dev/dl/?mode=json",
+    "release_history": "https://go.dev/doc/devel/release",
+    "release_date": "2026-11-10",
+    "filename": "go1.26.11.linux-amd64.tar.gz",
+    "bytes": 66999944,
+    "sha256": "9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec",
+    "raw_json_sha256": "a9e867b672d7d6adce7f5b6f91d133264e4c5f88e1f2608ea2471442280ed545"
+  },
+  "runc": {
+    "source_url": "https://github.com/opencontainers/runc/releases/download/v1.6.0/runc.amd64",
+    "source_release_tag": "v1.6.0",
+    "source_release_commit": "8445dfbfd07c1253fbe1264277655037e62bb1d6",
+    "source_asset_id": 802083251,
+    "bytes": 8687184,
+    "sha256": "84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4",
+    "go_version": "go1.26.11",
+    "module_version": "v1.6.0+dirty",
+    "source_revision": "8445dfbfd07c1253fbe1264277655037e62bb1d6",
+    "module_info_sha256": "b8d3c704f0acb7a3e734dc8946cb23e6abaabc84c070f47b0db2c9737d08d170",
+    "official_asset_vcs_modified": true,
+    "official_asset_literal_dirty_preserved_not_called_clean_source": true,
+    "native_static_libraries": [
+      {
+        "id": 802083169,
+        "name": "libpathrs-0.2.6.tar.xz",
+        "size": 235944,
+        "digest": "sha256:7b1e3a2c3cc0bd9f94187edbb6d1ba9737deb2bf7f724df1ee37653ea405b2b0",
+        "browser_download_url": "https://github.com/opencontainers/runc/releases/download/v1.6.0/libpathrs-0.2.6.tar.xz"
+      },
+      {
+        "id": 802083166,
+        "name": "libseccomp-2.6.1.tar.gz",
+        "size": 656231,
+        "digest": "sha256:501f66c667225d53791b97e1d7cf85ab764c297d04881f60f38f451c4b0ee1be",
+        "browser_download_url": "https://github.com/opencontainers/runc/releases/download/v1.6.0/libseccomp-2.6.1.tar.gz"
+      },
+      {
+        "id": 802083158,
+        "name": "runc-1.6.0.tar.xz",
+        "size": 1520772,
+        "digest": "sha256:c83a737790643178e9c758df18fa5f92aa5678b210bbc148f3ebd32fbacf8e48",
+        "browser_download_url": "https://github.com/opencontainers/runc/releases/download/v1.6.0/runc-1.6.0.tar.xz"
+      }
+    ]
+  },
+  "carrier": {
+    "amd64_manifest_digest": "sha256:1a0f33ead7e7c1a6cea8e506391ae7b59616b807355de55488f50cad23361593",
+    "config_digest": "sha256:82bc6056467a73ac596e789b7af8e8777ff8ca3a0198ee0eb797703bd8c4349d",
+    "busybox": {
+      "path": "usr/bin/busybox",
+      "bytes": 2122536,
+      "sha256": "c540f55fe85a7d9881cf4b993ad581dd10df143bb7a4a3c478947fae27e4e922",
+      "ELF": {
+        "ELF_class": 64,
+        "machine": "x86_64",
+        "ELF_type": 2,
+        "program_header_types": [
+          1, 1, 1, 1, 4, 4, 7, 1685382483, 1685382481, 1685382482
+        ],
+        "PT_INTERP": [],
+        "DT_NEEDED_count": 0,
+        "static_no_interpreter_or_NEEDED": true,
+        "read_only_headers_no_execution": true
+      },
+      "contains_tftpd_applet_name": false
+    },
+    "apk_db_sha256": "e97299ff83dba8935b798af957aa0dab029e5ddb4caed0a751d85f3b009349c7",
+    "packages": {
+      "busybox-static": "1.38.0-r4",
+      "ca-certificates-bundle": "20261020-r1",
+      "wolfi-baselayout": "20230201-r31"
+    },
+    "upstream_envelopes_sha256": {
+      "CGR-UPSTREAM-ATT-0.json": "f22cf7ffa8e2d3411e99897aae9517f381c4dcd33ec7c627055139b2542f8b2a",
+      "CGR-UPSTREAM-ATT-1.json": "63915abca8df81554194881a6f2cf22719da9daec75068c4cd8604a49356b8b1",
+      "CGR-UPSTREAM-ATT-2.json": "7488e6a33f549e3a1a755fbe5f083439f5400ac6b87446a5b13960837cf165f3"
+    },
+    "upstream_signatures_crypto_verified": false,
+    "source_recipe_reference": "pkg:github/chainguard-dev/stereo@192945801d77f27cb12ab935859bbc68ec51d19c#busybox.yaml",
+    "busybox_source_commit": "fc71374dfccd46448c62947269a35f1420d7ee28",
+    "normal_anonymous_registry_access": true,
+    "apk_db_path": "usr/lib/apk/db/installed",
+    "original_registry_envelope_sha256": {
+      "CGR-UPSTREAM-ATT-0.json": "51fe676175e02dceebaafc6efa59f6186a45c22342d0ab7e05c608f981b0b125",
+      "CGR-UPSTREAM-ATT-1.json": "c290af7bdfaf19bb8c44e19f4824baa9d6d3e153860ea9241ffa3f07d14f9a08",
+      "CGR-UPSTREAM-ATT-2.json": "625b671cd18dc120231288271a7b8b1bb33391da1c898e6933ab252a2bad0d5f"
+    },
+    "payload_envelopes_normalized_by_normal_formatter": true
   }
 }

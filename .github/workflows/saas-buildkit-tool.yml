@@ -17,12 +17,6 @@ on:
         type: string
         required: true
 
-      retained_source:
-        description: Exact JSON coordinates of the reviewed original successful raw build job, empty for a new build
-        type: string
-        required: false
-        default: ""
-
 permissions:
   contents: read
 
@@ -32,7 +26,7 @@ concurrency:
 
 env:
   POLICY_REVISION: ${{ inputs.policy_revision }}
-  RETAINED_SOURCE: ${{ inputs.retained_source }}
+  RETAINED_SOURCE: ""
   GH_TOKEN: ${{ github.token }}
 
 jobs:
@@ -55,7 +49,7 @@ jobs:
 
   build:
     name: Build tool only
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'Dream1216/omnigent' && github.ref == 'refs/heads/main' && inputs.policy_revision == github.sha && inputs.retained_source == ''
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'Dream1216/omnigent' && github.ref == 'refs/heads/main' && inputs.policy_revision == github.sha
     needs: static
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -74,7 +68,7 @@ jobs:
           python-version: "3.12"
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
         with:
-          go-version: "1.26.5"
+          go-version: "1.26.11"
           check-latest: false
           cache: false
       - uses: ./saas/actions/setup-pinned-crane
@@ -92,7 +86,7 @@ jobs:
 
   sign:
     name: Sign tool only
-    if: always() && github.event_name == 'workflow_dispatch' && github.repository == 'Dream1216/omnigent' && github.ref == 'refs/heads/main' && inputs.policy_revision == github.sha && needs.static.result == 'success' && (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.retained_source != ''))
+    if: always() && github.event_name == 'workflow_dispatch' && github.repository == 'Dream1216/omnigent' && github.ref == 'refs/heads/main' && inputs.policy_revision == github.sha && needs.static.result == 'success' && needs.build.result == 'success'
     needs: [static, build]
     runs-on: ubuntu-24.04
     environment: production-image
@@ -128,7 +122,7 @@ jobs:
             ${{ runner.temp }}/tool-sign/artifact/buildkitd
             ${{ runner.temp }}/tool-sign/artifact/tool.oci.tar
             ${{ runner.temp }}/tool-sign/artifact/binding.json
-          predicate-type: https://github.com/Dream1216/omnigent/tool-retained-source/v1
+          predicate-type: https://github.com/Dream1216/omnigent/tool-static-source/v1
           predicate-path: ${{ runner.temp }}/tool-sign/artifact/provenance.json
           push-to-registry: false
       - name: Sign explicit tool OCI subject
@@ -137,7 +131,7 @@ jobs:
         with:
           subject-name: registry.invalid/buildkit-tool
           subject-digest: ${{ steps.prepare.outputs.oci_digest }}
-          predicate-type: https://github.com/Dream1216/omnigent/tool-retained-source/v1
+          predicate-type: https://github.com/Dream1216/omnigent/tool-static-source/v1
           predicate-path: ${{ runner.temp }}/tool-sign/artifact/provenance.json
           push-to-registry: false
       - name: Sign complete tool SPDX for the same OCI subject
@@ -170,7 +164,7 @@ jobs:
 
   verify:
     name: Independently read and scan tool
-    if: always() && github.event_name == 'workflow_dispatch' && github.repository == 'Dream1216/omnigent' && github.ref == 'refs/heads/main' && inputs.policy_revision == github.sha && needs.sign.result == 'success' && (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.retained_source != ''))
+    if: always() && github.event_name == 'workflow_dispatch' && github.repository == 'Dream1216/omnigent' && github.ref == 'refs/heads/main' && inputs.policy_revision == github.sha && needs.sign.result == 'success' && needs.build.result == 'success'
     needs: [build, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -200,7 +194,7 @@ jobs:
         with:
           name: buildkit-tool-independent-readback
           path: |
-            ${{ runner.temp }}/tool-verify/evidence/
+            ${{ runner.temp }}/tool-verify/evidence/*.json
             ${{ runner.temp }}/tool-verify/raw/*.PUBLIC.json
             ${{ runner.temp }}/tool-verify/signed/*.PUBLIC.json
           if-no-files-found: warn
