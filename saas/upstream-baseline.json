@@ -149,7 +149,7 @@
   "source_intrusion_budget": {
     "max_active_patches": 9,
     "max_direct_upstream_files": 287,
-    "max_upstream_net_added_loc": 14709,
+    "max_upstream_net_added_loc": 14710,
     "min_isolated_custom_code_ratio": 0.85
   },
   "source_intrusion_budget_revision": {
@@ -1638,6 +1638,15 @@
       ],
       "changed_test_paths": [
         "tests/harnesses/codex_native/test_executor_backend.py"
+      ]
+    },
+    "build_tool_workflow_classification": {
+      "request_sha256": "54dc37820630b4093f8586581f36a02264f04f4fa312febd0b23f043cc9d0283",
+      "scope": "Register the new non-model build-tool CI workflow in the existing mandatory model-usage inventory. Exact one-line CI registry increment only; runtime source, model invocation policy and isolation unchanged.",
+      "prior_scope_sha256": "d7356ed629f4fb022df0a9c9eb463c4965fd62da397c168baefd10212026f541",
+      "changed_runtime_paths": [],
+      "changed_ci_registry_paths": [
+        ".github/model-usage.json"
       ]
     }
   }

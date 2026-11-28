@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "repository": "moby/buildkit",
+  "tag": "v0.30.0",
+  "commit": "dd2170e156c9633da1b2d1a58a6188e3f7d36fa4",
+  "tree": "56995446fa6365c222f773228de5e160b60cfb4e",
+  "source_epoch": 1778672372,
+  "archive_sha256": "b05de5b707df2ae3a294d4dd43983f26d059e0a46e5636af8c481ad88e9e64e6",
+  "archive_bytes": 11851305,
+  "source_files": {
+    "go.mod": "fef46a459141e683ab4b1d8ab808671efc5eb83876ade08a13469a22942e9afe",
+    "go.sum": "2c71fc1f9585b0e10871c70a7be8041f623e83171eab671f00631827381e9415",
+    "vendor/modules.txt": "09021573f7a21d8539635852a22430d43ec5f924af87365b02748f6fe9a65d83",
+    "util/rootless/specconv/specconv_linux.go": "e66cf9051fc5a750983e1efefda9c415162592ff6d89fbef7435484ae1c754a4",
+    "executor/runcexecutor/executor.go": "0c931880f21b521f39037e0270b9526f64846cdccebd55dd597533a98777384b",
+    "executor/containerdexecutor/executor_unix.go": "243171844397e23d720c133fc39c3e83c4f26aaa8a32452e3a7d9d08967a2ad4",
+    "vendor/github.com/moby/sys/user/lookup_unix.go": "6b9caaf7be4a17bc7b24c601f7237145cf18410e1ee3b293846a5d2b31affdee",
+    "vendor/github.com/moby/sys/user/user.go": "d2d8d51ea8d05cbd72fd2fc8e4abea94d0643d228745bba436eac0cad8b106cb",
+    "vendor/github.com/containerd/containerd/v2/pkg/oci/mounts.go": "031b052cbe2b6e420183a207f7dffa0075291fb4b9fa89b8899c41f673d9febc",
+    "Dockerfile": "d10a9d5e31835e410681f0d2f1e13c0438003259ba3ad790fd6deef360590638"
+  },
+  "patch_sha256": "c50ee284ce01c77ec7421321294ece0849288c0ffd0239de9e13b743811e92d9",
+  "patched_files": {
+    "util/rootless/specconv/specconv_linux.go": "34fd8e6ef820e0585a34e485c6703b7f3818ad513c5944ecf6f719a05560bfa2",
+    "util/rootless/specconv/specconv_linux_test.go": "505df6add7aca55e4b74a4b3e254e7812a567804b19bdc3d7537509af76f6a3b"
+  },
+  "go_version": "1.26.5",
+  "platform": "linux/amd64",
+  "base_image": "moby/buildkit:v0.30.0-rootless@sha256:d76eb1caecac5733ef7553c1e90a1b21f1bb218cd1142d3553de0747b4a14ba9",
+  "version": "v0.30.0+singleid-devpts.c50ee284ce01",
+  "external_component_scope": {
+    "files": 2,
+    "net_added_lines": 185
+  },
+  "syft": {
+    "version": "1.54.1",
+    "sha256": "c069905b391cc4c20a5ba65ad5c10be2a7ba074f8ea6ad203e24d14e303dad47"
+  }
+}

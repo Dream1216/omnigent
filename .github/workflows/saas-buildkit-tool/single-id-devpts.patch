@@ -1,0 +1,197 @@
+diff --git a/util/rootless/specconv/specconv_linux.go b/util/rootless/specconv/specconv_linux.go
+--- a/util/rootless/specconv/specconv_linux.go
++++ b/util/rootless/specconv/specconv_linux.go
+@@ -3,0 +4,3 @@
++	"fmt"
++	"os"
++	"slices"
+@@ -4,0 +8,2 @@
++
++	"github.com/moby/sys/user"
+@@ -14,0 +20,13 @@
++	if os.Geteuid() == 0 && os.Getegid() == 0 {
++		uidMap, err := user.CurrentProcessUIDMap()
++		if err != nil {
++			return fmt.Errorf("read rootless UID map: %w", err)
++		}
++		gidMap, err := user.CurrentProcessGIDMap()
++		if err != nil {
++			return fmt.Errorf("read rootless GID map: %w", err)
++		}
++		if err := fixSingleIDDevpts(spec, uidMap, gidMap); err != nil {
++			return err
++		}
++	}
+@@ -40,0 +59,32 @@
++
++// A private devpts cannot use the tty group when only the parent's ID is mapped.
++func fixSingleIDDevpts(spec *specs.Spec, uidMap, gidMap []user.IDMap) error {
++	singleRootID := func(mapping []user.IDMap) bool {
++		return len(mapping) == 1 && mapping[0].ID == 0 && mapping[0].ParentID > 0 && mapping[0].Count == 1
++	}
++	if len(uidMap) == 0 || len(gidMap) == 0 {
++		return fmt.Errorf("empty rootless ID map")
++	}
++	if !singleRootID(uidMap) || !singleRootID(gidMap) {
++		return nil
++	}
++	index := -1
++	original := []string{"nosuid", "noexec", "newinstance", "ptmxmode=0666", "mode=0620", "gid=5"}
++	mapped := slices.Clone(original)
++	mapped[len(mapped)-1] = "gid=0"
++	for position, mount := range spec.Mounts {
++		if mount.Type != "devpts" && mount.Destination != "/dev/pts" {
++			continue
++		}
++		if index != -1 || mount.Type != "devpts" || mount.Source != "devpts" || mount.Destination != "/dev/pts" ||
++			(!slices.Equal(mount.Options, original) && !slices.Equal(mount.Options, mapped)) {
++			return fmt.Errorf("unsupported devpts mount in single-ID rootless spec")
++		}
++		index = position
++	}
++	if index == -1 {
++		return fmt.Errorf("missing private devpts mount in single-ID rootless spec")
++	}
++	spec.Mounts[index].Options = mapped
++	return nil
++}
+diff --git a/util/rootless/specconv/specconv_linux_test.go b/util/rootless/specconv/specconv_linux_test.go
+new file mode 100644
+--- /dev/null
++++ b/util/rootless/specconv/specconv_linux_test.go
+@@ -0,0 +1,135 @@
++package specconv
++
++import (
++	"encoding/json"
++	"reflect"
++	"testing"
++
++	"github.com/moby/sys/user"
++	specs "github.com/opencontainers/runtime-spec/specs-go"
++)
++
++func devptsSpec() *specs.Spec {
++	return &specs.Spec{
++		Version: "1.3.0",
++		Root:    &specs.Root{Path: "/rootfs", Readonly: true},
++		Process: &specs.Process{NoNewPrivileges: true, User: specs.User{UID: 0, GID: 0},
++			Capabilities: &specs.LinuxCapabilities{Bounding: []string{"CAP_CHOWN"}}},
++		Linux: &specs.Linux{CgroupsPath: "unchanged", Resources: &specs.LinuxResources{},
++			Namespaces: []specs.LinuxNamespace{{Type: specs.MountNamespace}, {Type: specs.PIDNamespace},
++				{Type: specs.NetworkNamespace}, {Type: specs.UTSNamespace}, {Type: specs.IPCNamespace}},
++			MaskedPaths: []string{"/proc/keys"}, ReadonlyPaths: []string{"/proc/sys"},
++			Seccomp: &specs.LinuxSeccomp{DefaultAction: specs.ActErrno}},
++		Mounts: []specs.Mount{
++			{Destination: "/proc", Type: "proc", Source: "proc", Options: []string{"nosuid", "noexec", "nodev"}},
++			{Destination: "/dev/pts", Type: "devpts", Source: "devpts", Options: []string{"nosuid", "noexec", "newinstance", "ptmxmode=0666", "mode=0620", "gid=5"}},
++			{Destination: "/sys", Type: "sysfs", Source: "sysfs", Options: []string{"ro", "nosuid", "noexec", "nodev"}},
++		},
++	}
++}
++
++func cloneSpec(t *testing.T, spec *specs.Spec) *specs.Spec {
++	t.Helper()
++	data, err := json.Marshal(spec)
++	if err != nil {
++		t.Fatal(err)
++	}
++	var cloned specs.Spec
++	if err := json.Unmarshal(data, &cloned); err != nil {
++		t.Fatal(err)
++	}
++	return &cloned
++}
++
++func TestSingleIDDevptsUsesMappedGroupOnly(t *testing.T) {
++	spec := devptsSpec()
++	want := cloneSpec(t, spec)
++	want.Mounts[1].Options[5] = "gid=0"
++	uidMap := []user.IDMap{{ID: 0, ParentID: 10001, Count: 1}}
++	gidMap := []user.IDMap{{ID: 0, ParentID: 20001, Count: 1}}
++	if err := fixSingleIDDevpts(spec, uidMap, gidMap); err != nil {
++		t.Fatal(err)
++	}
++	if !reflect.DeepEqual(spec, want) {
++		t.Fatal("single-ID conversion changed fields beyond the mapped devpts group")
++	}
++	if err := fixSingleIDDevpts(spec, uidMap, gidMap); err != nil {
++		t.Fatal(err)
++	}
++	if !reflect.DeepEqual(spec, want) {
++		t.Fatal("mapped devpts conversion is not idempotent")
++	}
++}
++
++func TestOtherIDMappingsKeepDevptsSemantics(t *testing.T) {
++	single := []user.IDMap{{ID: 0, ParentID: 10001, Count: 1}}
++	multiple := []user.IDMap{{ID: 0, ParentID: 10001, Count: 1}, {ID: 1, ParentID: 100000, Count: 65536}}
++	cases := []struct {
++		name   string
++		uidMap []user.IDMap
++		gidMap []user.IDMap
++	}{
++		{"initial-rootful", []user.IDMap{{ID: 0, ParentID: 0, Count: 4294967295}}, []user.IDMap{{ID: 0, ParentID: 0, Count: 4294967295}}},
++		{"root-parent-single-ID", []user.IDMap{{ID: 0, ParentID: 0, Count: 1}}, []user.IDMap{{ID: 0, ParentID: 0, Count: 1}}},
++		{"normal-multi-ID-rootless", multiple, multiple},
++		{"single-UID-multiple-GIDs", single, multiple},
++		{"multiple-UIDs-single-GID", multiple, single},
++		{"single-nonzero-container-ID", []user.IDMap{{ID: 1000, ParentID: 10001, Count: 1}}, single},
++	}
++	for _, test := range cases {
++		t.Run(test.name, func(t *testing.T) {
++			spec := devptsSpec()
++			before := cloneSpec(t, spec)
++			if err := fixSingleIDDevpts(spec, test.uidMap, test.gidMap); err != nil {
++				t.Fatal(err)
++			}
++			if !reflect.DeepEqual(spec, before) {
++				t.Fatal("mapping outside the supported single-ID class changed the spec")
++			}
++		})
++	}
++}
++
++func TestSingleIDDevptsRejectsAmbiguousMountsWithoutMutation(t *testing.T) {
++	cases := map[string]func(*specs.Spec){
++		"missing":           func(spec *specs.Spec) { spec.Mounts = append(spec.Mounts[:1], spec.Mounts[2:]...) },
++		"duplicate":         func(spec *specs.Spec) { spec.Mounts = append(spec.Mounts, spec.Mounts[1]) },
++		"wrong-source":      func(spec *specs.Spec) { spec.Mounts[1].Source = "other" },
++		"bind":              func(spec *specs.Spec) { spec.Mounts[1].Type = "bind" },
++		"other-destination": func(spec *specs.Spec) { spec.Mounts[1].Destination = "/other/pts" },
++		"missing-nosuid":    func(spec *specs.Spec) { spec.Mounts[1].Options = spec.Mounts[1].Options[1:] },
++		"missing-noexec":    func(spec *specs.Spec) { spec.Mounts[1].Options[1] = "exec" },
++		"shared-instance":   func(spec *specs.Spec) { spec.Mounts[1].Options[2] = "remount" },
++		"widened-mode":      func(spec *specs.Spec) { spec.Mounts[1].Options[4] = "mode=0666" },
++		"other-gid":         func(spec *specs.Spec) { spec.Mounts[1].Options[5] = "gid=9" },
++		"conflicting-gid":   func(spec *specs.Spec) { spec.Mounts[1].Options = append(spec.Mounts[1].Options, "gid=0") },
++	}
++	mapping := []user.IDMap{{ID: 0, ParentID: 10001, Count: 1}}
++	for name, change := range cases {
++		t.Run(name, func(t *testing.T) {
++			spec := devptsSpec()
++			change(spec)
++			before := cloneSpec(t, spec)
++			if err := fixSingleIDDevpts(spec, mapping, mapping); err == nil {
++				t.Fatal("unexpected single-ID mount template accepted")
++			}
++			if !reflect.DeepEqual(spec, before) {
++				t.Fatal("rejected template partially changed the spec")
++			}
++		})
++	}
++}
++
++func TestSingleIDDevptsRejectsMissingMap(t *testing.T) {
++	mapping := []user.IDMap{{ID: 0, ParentID: 10001, Count: 1}}
++	for _, maps := range [][2][]user.IDMap{{nil, mapping}, {mapping, nil}} {
++		spec := devptsSpec()
++		before := cloneSpec(t, spec)
++		if err := fixSingleIDDevpts(spec, maps[0], maps[1]); err == nil {
++			t.Fatal("missing ID map accepted")
++		}
++		if !reflect.DeepEqual(spec, before) {
++			t.Fatal("missing map changed the spec")
++		}
++	}
++}

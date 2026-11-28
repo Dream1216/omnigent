@@ -121,6 +121,7 @@
     "review-sla.yml",
     "saas-accepted-oci-recovery.yml",
     "saas-aliyun-host-candidate.yml",
+    "saas-buildkit-tool.yml",
     "saas-compat018-oci-recovery.yml",
     "saas-core-f440-compat.yml",
     "saas-d0-legacy-compat.yml",
