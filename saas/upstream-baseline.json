@@ -149,7 +149,7 @@
   "source_intrusion_budget": {
     "max_active_patches": 9,
     "max_direct_upstream_files": 287,
-    "max_upstream_net_added_loc": 15048,
+    "max_upstream_net_added_loc": 15070,
     "min_isolated_custom_code_ratio": 0.85
   },
   "source_intrusion_budget_revision": {
@@ -1679,6 +1679,17 @@
       "changed_test_paths": [
         "tests/e2e/test_private_session_orchestration.py"
       ],
+      "changed_CI_paths": [
+        ".github/workflows/e2e.yml",
+        ".github/actions/e2e-run/action.yml"
+      ]
+    },
+    "bounded_original_shard7_orchestration_diagnostic": {
+      "request_sha256": "54dc37820630b4093f8586581f36a02264f04f4fa312febd0b23f043cc9d0283",
+      "scope": "Bounded original failed shard7/8 observation under its original3worker workload; explicit existing test-only stderr optin and existing bounded notes. Other7 successful shards/harnesses not requested. Original runtime8efa, test/helper bytes, model, assertions, timing and isolation unchanged. Existing necessary-repair authority applies; no new human approval claimed.",
+      "prior_scope_sha256": "9987dfa349f2df4490edd5a26ee115fab3942c0966665f598d4ef5f957313601",
+      "changed_runtime_paths": [],
+      "changed_test_paths": [],
       "changed_CI_paths": [
         ".github/workflows/e2e.yml",
         ".github/actions/e2e-run/action.yml"

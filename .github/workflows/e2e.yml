@@ -54,6 +54,11 @@ on:
         type: boolean
         required: false
         default: false
+      diagnostic_private_orchestration_shard7:
+        description: Original failed shard 7/8 workload with three workers and bounded stderr; not merge qualification.
+        type: boolean
+        required: false
+        default: false
       parallelism:
         description: "Number of pytest workers per shard (-n flag). Empty uses the E2E_PARALLELISM repository variable, else 3."
         required: false
@@ -129,12 +134,15 @@ jobs:
           NUM_SHARDS: "8"
           DIAGNOSTIC_S5: ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_s5_codex_send }}
           DIAGNOSTIC_PRIVATE: ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_private_orchestration }}
+          DIAGNOSTIC_SHARD7: ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_private_orchestration_shard7 }}
         run: |
-          if [[ "$DIAGNOSTIC_S5" == "true" && "$DIAGNOSTIC_PRIVATE" == "true" ]]; then
+          if [[ ( "$DIAGNOSTIC_S5" == "true" && "$DIAGNOSTIC_PRIVATE" == "true" ) || ( "$DIAGNOSTIC_SHARD7" == "true" && ( "$DIAGNOSTIC_S5" == "true" || "$DIAGNOSTIC_PRIVATE" == "true" ) ) ]]; then
             echo "Diagnostic selectors are mutually exclusive" >&2
             exit 1
           fi
-          if [[ "$DIAGNOSTIC_S5" == "true" || "$DIAGNOSTIC_PRIVATE" == "true" ]]; then
+          if [[ "$DIAGNOSTIC_SHARD7" == "true" ]]; then
+            echo 'matrix={"include":[{"shard_id":7,"num_shards":8}]}' >> "$GITHUB_OUTPUT"
+          elif [[ "$DIAGNOSTIC_S5" == "true" || "$DIAGNOSTIC_PRIVATE" == "true" ]]; then
             echo 'matrix={"include":[{"shard_id":0,"num_shards":1}]}' >> "$GITHUB_OUTPUT"
           else
             bash .github/scripts/ci/e2e-shard-matrix.sh
@@ -146,7 +154,9 @@ jobs:
     # all shards concurrently so one wedged shard can't block the others.
     # Three pytest workers per shard allow up to 24 concurrent test workers.
     name: >-
-      ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_private_orchestration &&
+      ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_private_orchestration_shard7 &&
+          'Bounded private-orchestration diagnostic (shard 7/8, 3 workers)' ||
+          github.event_name == 'workflow_dispatch' && inputs.diagnostic_private_orchestration &&
           'Bounded private-orchestration diagnostic (2 cases)' ||
           format('E2E Tests (shard {0}/{1})', matrix.shard_id, matrix.num_shards) }}
     # Skip before matrix expansion: GitHub rejects an empty include list.
@@ -177,10 +187,11 @@ jobs:
         with:
           diagnostic_s5_codex_send: ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_s5_codex_send }}
           diagnostic_private_orchestration: ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_private_orchestration }}
+          diagnostic_private_orchestration_shard7: ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_private_orchestration_shard7 }}
           shard_id: ${{ matrix.shard_id }}
           num_shards: ${{ matrix.num_shards }}
-          parallelism: ${{ github.event.inputs.parallelism || vars.E2E_PARALLELISM || '3' }}
-          nightly_full: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.diagnostic_s5_codex_send && !inputs.diagnostic_private_orchestration) }}
+          parallelism: ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_private_orchestration_shard7 && '3' || github.event.inputs.parallelism || vars.E2E_PARALLELISM || '3' }}
+          nightly_full: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.diagnostic_s5_codex_send && !inputs.diagnostic_private_orchestration && !inputs.diagnostic_private_orchestration_shard7) }}
 
   harness-e2e:
     # Journeys for native harnesses whose CLI the sharded lane does not install.
@@ -191,7 +202,7 @@ jobs:
     if: >-
       needs.setup.outputs.e2e == 'true' && github.event.pull_request.draft != true &&
       !(github.event_name == 'workflow_dispatch' &&
-        (inputs.diagnostic_s5_codex_send || inputs.diagnostic_private_orchestration))
+        (inputs.diagnostic_s5_codex_send || inputs.diagnostic_private_orchestration || inputs.diagnostic_private_orchestration_shard7))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:

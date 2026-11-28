@@ -74,12 +74,23 @@
         ".github/workflows/e2e.yml",
         ".github/actions/e2e-run/action.yml"
       ]
+    },
+    "bounded_original_shard7_orchestration_diagnostic": {
+      "request_sha256": "54dc37820630b4093f8586581f36a02264f04f4fa312febd0b23f043cc9d0283",
+      "scope": "Bounded original failed shard7/8 observation under its original3worker workload; explicit existing test-only stderr optin and existing bounded notes. Other7 successful shards/harnesses not requested. Original runtime8efa, test/helper bytes, model, assertions, timing and isolation unchanged. Existing necessary-repair authority applies; no new human approval claimed.",
+      "prior_scope_sha256": "9987dfa349f2df4490edd5a26ee115fab3942c0966665f598d4ef5f957313601",
+      "changed_runtime_paths": [],
+      "changed_test_paths": [],
+      "changed_CI_paths": [
+        ".github/workflows/e2e.yml",
+        ".github/actions/e2e-run/action.yml"
+      ]
     }
   },
   "budgets": {
     "max_active_patches": 9,
     "max_direct_upstream_files": 287,
-    "max_upstream_net_added_loc": 15048,
+    "max_upstream_net_added_loc": 15070,
     "min_isolated_custom_code_ratio": 0.85
   },
   "manifest_controls_sha256": {
@@ -94,8 +105,8 @@
     },
     {
       "path": ".github/actions/e2e-run/action.yml",
-      "bytes": 14946,
-      "sha256": "e3eba23e8f87b4508c78538f1a8a2ab8c5dfb44026216aba70706c3f13bb98b5"
+      "bytes": 15938,
+      "sha256": "cd9873453d3b2b0ba1187001dcc2e4eb9ebab19ee65b045b97fa5cd28d09b05a"
     },
     {
       "path": ".github/actions/integration-run/action.yml",
@@ -174,8 +185,8 @@
     },
     {
       "path": ".github/workflows/e2e.yml",
-      "bytes": 11744,
-      "sha256": "6f355aa386853a2e56d766cdbce0827ce118e3bd48ebb9a36e6672f096141268"
+      "bytes": 12900,
+      "sha256": "55757ec3311d2b122866db7726aa943c99014f80ec8933d493e1bc5b048b5fcd"
     },
     {
       "path": ".github/workflows/flake-stress-e2e.yml",
