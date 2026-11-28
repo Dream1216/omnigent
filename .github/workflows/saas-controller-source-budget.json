@@ -25,7 +25,7 @@
   "source_intrusion_budget": {
     "max_active_patches": 9,
     "max_direct_upstream_files": 287,
-    "max_upstream_net_added_loc": 14710,
+    "max_upstream_net_added_loc": 14850,
     "min_isolated_custom_code_ratio": 0.85
   },
   "upgrade_024_finite_approval": {
@@ -65,6 +65,17 @@
       "changed_ci_registry_paths": [
         ".github/model-usage.json"
       ]
+    },
+    "native_cli_library_alias_fix": {
+      "request_sha256": "54dc37820630b4093f8586581f36a02264f04f4fa312febd0b23f043cc9d0283",
+      "scope": "Minimal runtime library-alias compatibility repair found during the authorized real-tool acceptance: restore only trusted original aliases into the existing read-only canonical library view; retain canonical deny masks, virtualenv worker, all namespace and network requirements. Existing complete upgrade and necessary compatibility-repair authority applies; no fixed-scope human approval is newly claimed.",
+      "prior_scope_sha256": "f52db26e0dd0aa908c1981c43fa5d00236b8070ab5861b68acd980be779c63a7",
+      "changed_runtime_paths": [
+        "omnigent/harnesses/codex_native/executor_bwrap.py"
+      ],
+      "changed_test_paths": [
+        "tests/harnesses/codex_native/test_executor_backend.py"
+      ]
     }
   },
   "controller_budget_scope": {
@@ -74,6 +85,6 @@
     "current_controller_file_ceiling": 287,
     "same_final_Main_required": true,
     "image_rebuild_or_origin_exception": false,
-    "current_controller_baseline_sha256": "94ccde445612533a75e67bf714fa06fd549676b7734e5d79d87c057a7b5dc934"
+    "current_controller_baseline_sha256": "de8e26b9c21a53e9502a9128d82c92b649bba0c8478517a55f1b6d0d712c6e99"
   }
 }

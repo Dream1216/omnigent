@@ -39,12 +39,23 @@
       "changed_ci_registry_paths": [
         ".github/model-usage.json"
       ]
+    },
+    "native_cli_library_alias_fix": {
+      "request_sha256": "54dc37820630b4093f8586581f36a02264f04f4fa312febd0b23f043cc9d0283",
+      "scope": "Minimal runtime library-alias compatibility repair found during the authorized real-tool acceptance: restore only trusted original aliases into the existing read-only canonical library view; retain canonical deny masks, virtualenv worker, all namespace and network requirements. Existing complete upgrade and necessary compatibility-repair authority applies; no fixed-scope human approval is newly claimed.",
+      "prior_scope_sha256": "f52db26e0dd0aa908c1981c43fa5d00236b8070ab5861b68acd980be779c63a7",
+      "changed_runtime_paths": [
+        "omnigent/harnesses/codex_native/executor_bwrap.py"
+      ],
+      "changed_test_paths": [
+        "tests/harnesses/codex_native/test_executor_backend.py"
+      ]
     }
   },
   "budgets": {
     "max_active_patches": 9,
     "max_direct_upstream_files": 287,
-    "max_upstream_net_added_loc": 14710,
+    "max_upstream_net_added_loc": 14850,
     "min_isolated_custom_code_ratio": 0.85
   },
   "manifest_controls_sha256": {
@@ -314,8 +325,8 @@
     },
     {
       "path": "omnigent/harnesses/codex_native/executor_bwrap.py",
-      "bytes": 1149,
-      "sha256": "3548418e8ba8fabe9d58d372d5caa8c2e7598b72319a6000cd064e9e08a47c19"
+      "bytes": 2786,
+      "sha256": "51e37e884043d1f35c524a216adfaa320008d3a16b555fd5578df57a2bbeefdd"
     },
     {
       "path": "omnigent/harnesses/codex_native/executor_policy.py",
@@ -924,8 +935,8 @@
     },
     {
       "path": "tests/harnesses/codex_native/test_executor_backend.py",
-      "bytes": 40310,
-      "sha256": "d99b6a60356ac6b6a96ebcb2a9855c19eada56ec44ac514668b083a3cf9f43e4"
+      "bytes": 43302,
+      "sha256": "68c5383425096569463635a95b342145523a42600f703d71c0f921251f9e7573"
     },
     {
       "path": "tests/harnesses/codex_native/test_executor_transport.py",

@@ -6,6 +6,7 @@ import asyncio
 import base64
 import contextlib
 import json
+import os
 import socket
 import sys
 import tempfile
@@ -447,6 +448,101 @@ async def test_bound_backend_preserves_parked_ask_deny_and_cancellation(
             await task
         assert cancelled.is_set()
         await backend.close()
+
+
+@pytest.mark.parametrize(
+    ("mounts", "uid", "target", "restored", "error"),
+    [
+        (["--tmpfs", "/", "--ro-bind", "/usr", "/usr"], 0, "/usr/lib", ["/lib", "/lib64"], None),
+        (["--ro-bind", "/", "/"], 0, "/usr/lib", [], None),
+        (["--tmpfs", "/"], 0, "/usr/lib", [], None),
+        (
+            [
+                "--tmpfs",
+                "/",
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--ro-bind",
+                "/dev/null",
+                "/lib64/loader",
+            ],
+            0,
+            "/usr/lib",
+            ["/lib"],
+            None,
+        ),
+        (
+            ["--tmpfs", "/", "--ro-bind", "/usr", "/usr", "--tmpfs", "/lib64"],
+            0,
+            "/usr/lib",
+            ["/lib"],
+            None,
+        ),
+        (
+            [
+                "--tmpfs",
+                "/",
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--ro-bind",
+                "/dev/null",
+                "/usr/lib/private",
+            ],
+            0,
+            "/usr/lib",
+            ["/lib", "/lib64"],
+            None,
+        ),
+        (["--tmpfs", "/", "--ro-bind", "/usr", "/usr"], 10001, "/usr/lib", [], "Untrusted"),
+        (["--tmpfs", "/", "--ro-bind", "/usr", "/usr"], 0, "/home/private", [], "Unsupported"),
+    ],
+)
+def test_bwrap_preserves_trusted_library_aliases(
+    monkeypatch: pytest.MonkeyPatch, mounts, uid, target, restored, error
+) -> None:
+    aliases = {Path("/lib"), Path("/lib64")}
+    original_symlink, original_stat = Path.is_symlink, Path.lstat
+    original_resolve, original_readlink = Path.resolve, os.readlink
+    monkeypatch.setattr(Path, "is_symlink", lambda path: path in aliases or original_symlink(path))
+    monkeypatch.setattr(
+        Path, "lstat", lambda path: Mock(st_uid=uid) if path in aliases else original_stat(path)
+    )
+    monkeypatch.setattr(
+        Path,
+        "resolve",
+        lambda path, **kwargs: (
+            Path(target) if path in aliases else original_resolve(path, **kwargs)
+        ),
+    )
+    monkeypatch.setattr(
+        os,
+        "readlink",
+        lambda path: "usr/lib" if Path(path) in aliases else original_readlink(path),
+    )
+    options = [
+        "--unshare-user",
+        "--unshare-pid",
+        "--unshare-net",
+        "--new-session",
+        "--die-with-parent",
+        *mounts,
+    ]
+    command = ["--", "/opt/venv/bin/python", "-I", "-m", "example_worker"]
+    if error:
+        with pytest.raises(ValueError, match=error):
+            required_bwrap_argv(Path("/usr/bin/bwrap"), options + command)
+        return
+    expected_aliases = [value for name in restored for value in ("--symlink", "usr/lib", name)]
+    assert required_bwrap_argv(Path("/usr/bin/bwrap"), options + command) == [
+        "/usr/bin/bwrap",
+        "--unshare-uts",
+        "--unshare-ipc",
+        *options,
+        *expected_aliases,
+        *command,
+    ]
 
 
 @pytest.mark.asyncio
