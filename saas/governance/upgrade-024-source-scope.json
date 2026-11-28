@@ -61,12 +61,25 @@
       "changed_test_paths": [
         "tests/harnesses/codex_native/test_executor_backend.py"
       ]
+    },
+    "bounded_two_case_orchestration_diagnostic": {
+      "request_sha256": "54dc37820630b4093f8586581f36a02264f04f4fa312febd0b23f043cc9d0283",
+      "scope": "Bounded diagnostic only for the two original private-orchestration Codex E2E failures; explicit existing stderr optin and existing bounded mock/item shape notes. Product runtime/source8efa, model, assertions, timing and isolation remain unchanged. Existing necessary-repair authority applies; no new human approval is claimed.",
+      "prior_scope_sha256": "e240863fdef4e6498718b346e5066c3b9071e1cbddd63a9a37b3ea10bb0c5e4c",
+      "changed_runtime_paths": [],
+      "changed_test_paths": [
+        "tests/e2e/test_private_session_orchestration.py"
+      ],
+      "changed_CI_paths": [
+        ".github/workflows/e2e.yml",
+        ".github/actions/e2e-run/action.yml"
+      ]
     }
   },
   "budgets": {
     "max_active_patches": 9,
     "max_direct_upstream_files": 287,
-    "max_upstream_net_added_loc": 14929,
+    "max_upstream_net_added_loc": 15048,
     "min_isolated_custom_code_ratio": 0.85
   },
   "manifest_controls_sha256": {
@@ -81,8 +94,8 @@
     },
     {
       "path": ".github/actions/e2e-run/action.yml",
-      "bytes": 13327,
-      "sha256": "e7702811e6221692524fe0d7da7d604a4d5910c775525ad53c18155595f70758"
+      "bytes": 14946,
+      "sha256": "e3eba23e8f87b4508c78538f1a8a2ab8c5dfb44026216aba70706c3f13bb98b5"
     },
     {
       "path": ".github/actions/integration-run/action.yml",
@@ -161,8 +174,8 @@
     },
     {
       "path": ".github/workflows/e2e.yml",
-      "bytes": 10647,
-      "sha256": "8ceb7db849ee45bfc20e715e9dccef431cb822e63cc9f0315d9ca7e978e5b0c5"
+      "bytes": 11744,
+      "sha256": "6f355aa386853a2e56d766cdbce0827ce118e3bd48ebb9a36e6672f096141268"
     },
     {
       "path": ".github/workflows/flake-stress-e2e.yml",
@@ -701,8 +714,8 @@
     },
     {
       "path": "tests/e2e/test_private_session_orchestration.py",
-      "bytes": 32555,
-      "sha256": "d9a34b6d2bd988c62d4d41b41f452ea87ee9062163f686850621ccf67aa89e77"
+      "bytes": 36099,
+      "sha256": "cafc6a3d8b9a275f6a21574cbc17d988a9ff80a3802745f0448e2626207fb43f"
     },
     {
       "path": "tests/e2e/test_remote_url_chat_fresh_session_2437.py",

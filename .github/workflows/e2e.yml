@@ -49,6 +49,11 @@ on:
         type: boolean
         required: false
         default: false
+      diagnostic_private_orchestration:
+        description: Two observed Codex orchestration failures only; not merge qualification.
+        type: boolean
+        required: false
+        default: false
       parallelism:
         description: "Number of pytest workers per shard (-n flag). Empty uses the E2E_PARALLELISM repository variable, else 3."
         required: false
@@ -123,8 +128,13 @@ jobs:
           RUN_TESTS: ${{ steps.scope.outputs.e2e }}
           NUM_SHARDS: "8"
           DIAGNOSTIC_S5: ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_s5_codex_send }}
+          DIAGNOSTIC_PRIVATE: ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_private_orchestration }}
         run: |
-          if [[ "$DIAGNOSTIC_S5" == "true" ]]; then
+          if [[ "$DIAGNOSTIC_S5" == "true" && "$DIAGNOSTIC_PRIVATE" == "true" ]]; then
+            echo "Diagnostic selectors are mutually exclusive" >&2
+            exit 1
+          fi
+          if [[ "$DIAGNOSTIC_S5" == "true" || "$DIAGNOSTIC_PRIVATE" == "true" ]]; then
             echo 'matrix={"include":[{"shard_id":0,"num_shards":1}]}' >> "$GITHUB_OUTPUT"
           else
             bash .github/scripts/ci/e2e-shard-matrix.sh
@@ -135,7 +145,10 @@ jobs:
     # budget where CrowdStrike kills long jobs (#426). max-parallel:8 runs
     # all shards concurrently so one wedged shard can't block the others.
     # Three pytest workers per shard allow up to 24 concurrent test workers.
-    name: E2E Tests (shard ${{ matrix.shard_id }}/${{ matrix.num_shards }})
+    name: >-
+      ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_private_orchestration &&
+          'Bounded private-orchestration diagnostic (2 cases)' ||
+          format('E2E Tests (shard {0}/{1})', matrix.shard_id, matrix.num_shards) }}
     # Skip before matrix expansion: GitHub rejects an empty include list.
     needs: setup
     if: needs.setup.outputs.matrix != '{"include":[]}'
@@ -163,10 +176,11 @@ jobs:
         uses: ./.github/actions/e2e-run
         with:
           diagnostic_s5_codex_send: ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_s5_codex_send }}
+          diagnostic_private_orchestration: ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_private_orchestration }}
           shard_id: ${{ matrix.shard_id }}
           num_shards: ${{ matrix.num_shards }}
           parallelism: ${{ github.event.inputs.parallelism || vars.E2E_PARALLELISM || '3' }}
-          nightly_full: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+          nightly_full: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.diagnostic_s5_codex_send && !inputs.diagnostic_private_orchestration) }}
 
   harness-e2e:
     # Journeys for native harnesses whose CLI the sharded lane does not install.
@@ -174,7 +188,10 @@ jobs:
     # the in-process mock model; they skip in the shards above, which lack it.
     name: E2E Harness (${{ matrix.harness }})
     needs: setup
-    if: needs.setup.outputs.e2e == 'true' && github.event.pull_request.draft != true
+    if: >-
+      needs.setup.outputs.e2e == 'true' && github.event.pull_request.draft != true &&
+      !(github.event_name == 'workflow_dispatch' &&
+        (inputs.diagnostic_s5_codex_send || inputs.diagnostic_private_orchestration))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:

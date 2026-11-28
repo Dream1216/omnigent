@@ -32,6 +32,7 @@ def test_private_manager_launch_send_read_and_sharing(
 ):
     if harness == "codex-native" and any(shutil.which(cmd) is None for cmd in ("codex", "tmux")):
         pytest.skip("requires Codex and tmux")
+    diagnostic_only = os.environ.get("OMNIGENT_E2E_PRIVATE_ORCHESTRATION_DIAGNOSTIC") == "true"
     mock = isolated_mock_llm_server_url
     config = tmp_path / "config"
     write_model_config(config, mock, "claude-sonnet-4-20250514", "gpt-4o")
@@ -46,6 +47,8 @@ def test_private_manager_launch_send_read_and_sharing(
             "OMNIGENT_AUTH_PROVIDER": "header",
             "OMNIGENT_LOCAL_SINGLE_USER": "1",
         }
+        if diagnostic_only:
+            env["OMNIGENT_HARNESS_STDERR_ENABLED"] = "1"
         with server_runner(
             tmp_path / "stack", server_cwd=_REPO, server_env=env, base_env=base_env
         ) as stack:
@@ -113,6 +116,141 @@ def test_private_manager_launch_send_read_and_sharing(
                     response.raise_for_status()
                     return response.json()["data"]
 
+                def diagnostic_note(last_count, last_rendered, marker="MANAGER_SEND"):
+                    from tests.server.integration.mock_llm_server import MockState
+
+                    summary = {
+                        "last_item_count": last_count,
+                        "item_markers": {
+                            marker: marker in last_rendered
+                            for marker in (
+                                "MANAGER_SENT",
+                                "Mock LLM response",
+                                "sys_session_message",
+                                "WORKER_TASK",
+                            )
+                        },
+                    }
+                    try:
+                        body = bytearray()
+                        body_limit = 16 * 1024 * 1024 if diagnostic_only else 262144
+                        deadline = time.monotonic() + 5
+                        with httpx.stream(
+                            "GET",
+                            f"{mock}/mock/requests",
+                            params={"key": "gpt-4o"},
+                            headers={"Accept-Encoding": "identity"},
+                            timeout=2,
+                            trust_env=False,
+                        ) as response:
+                            response.raise_for_status()
+                            for chunk in response.iter_raw():
+                                if (
+                                    time.monotonic() >= deadline
+                                    or len(body) + len(chunk) > body_limit
+                                ):
+                                    raise ValueError("diagnostic collection bound")
+                                body.extend(chunk)
+                        requests = json.loads(body)["requests"]
+                        summary["request_count"] = len(requests)
+                        summary["requests"] = []
+                        for request in requests[-8:]:
+                            tools = request.get("tools") or []
+                            names = MockState.tool_names({"tools": tools[:128]})
+                            summary["requests"].append(
+                                {
+                                    "tool_count": len(tools),
+                                    "tool_scan_truncated": len(tools) > 128,
+                                    "send_result_seen": any(
+                                        entry.get("call_id") == "send"
+                                        and entry.get("type") == "function_call_output"
+                                        for entry in request.get("input", [])
+                                        if isinstance(entry, dict)
+                                    ),
+                                    "user_marker_present": (
+                                        marker in MockState._user_input_text(request)
+                                    ),
+                                    "known_tools": sorted(
+                                        names
+                                        & {
+                                            "mcp__omnigent",
+                                            "mcp__omnigent__sys_session_message",
+                                            "sys_session_message",
+                                        }
+                                    ),
+                                }
+                            )
+                        if diagnostic_only:
+                            summary["awaited_user_marker"] = marker
+                            summary["model_request_shapes"] = [
+                                {
+                                    "model": request.get("model"),
+                                    "tool_shapes": [
+                                        {
+                                            "type": tool.get("type"),
+                                            "name": tool.get("name"),
+                                            "function_name": (
+                                                tool["function"].get("name")
+                                                if isinstance(tool.get("function"), dict)
+                                                else None
+                                            ),
+                                        }
+                                        for tool in (request.get("tools") or [])[:8]
+                                        if isinstance(tool, dict)
+                                    ],
+                                    "input_types": [
+                                        entry.get("type", entry.get("role"))
+                                        for entry in (
+                                            request.get("input") or request.get("messages") or []
+                                        )[-8:]
+                                        if isinstance(entry, dict)
+                                    ],
+                                }
+                                for request in requests[-4:]
+                            ]
+                            summary["last_item_shapes"] = [
+                                {
+                                    "type": row.get("type"),
+                                    "keys": sorted(row)[:16],
+                                    "data_keys": sorted(row["data"])[:16]
+                                    if isinstance(row.get("data"), dict)
+                                    else [],
+                                    "turn_items_fields": [
+                                        {
+                                            "location": location,
+                                            "items_present": "items" in source,
+                                            "items_count": len(source["items"])
+                                            if isinstance(source.get("items"), list)
+                                            else None,
+                                        }
+                                        for location, source in (
+                                            ("row", row),
+                                            ("data", row.get("data")),
+                                            ("turn", row.get("turn")),
+                                        )
+                                        if isinstance(source, dict)
+                                    ],
+                                }
+                                for row in (json.loads(last_rendered) if last_rendered else [])[
+                                    -8:
+                                ]
+                                if isinstance(row, dict)
+                            ]
+                    except (
+                        httpx.HTTPError,
+                        ValueError,
+                        TypeError,
+                        KeyError,
+                        AttributeError,
+                    ) as error:
+                        summary["collection_error"] = type(error).__name__
+                    return (
+                        f"{marker} diagnostic: "
+                        + json.dumps(summary, ensure_ascii=True)[
+                            : 12288 if diagnostic_only else 4096
+                        ]
+                    )
+
                 def wait_text(session, text):
                     last_rendered = ""
                     last_count = 0
@@ -130,88 +268,20 @@ def test_private_manager_launch_send_read_and_sharing(
                         if (
                             harness == "codex-native"
                             and orchestration_enabled
-                            and text == "MANAGER_SENT"
+                            and (
+                                text == "MANAGER_SENT"
+                                or (diagnostic_only and text == "SCHEDULED_MANAGER_DONE")
+                            )
                         ):
-
-                            def diagnostic_note():
-                                from tests.server.integration.mock_llm_server import MockState
-
-                                summary = {
-                                    "last_item_count": last_count,
-                                    "item_markers": {
-                                        marker: marker in last_rendered
-                                        for marker in (
-                                            "MANAGER_SENT",
-                                            "Mock LLM response",
-                                            "sys_session_message",
-                                            "WORKER_TASK",
-                                        )
-                                    },
-                                }
-                                try:
-                                    body = bytearray()
-                                    deadline = time.monotonic() + 5
-                                    with httpx.stream(
-                                        "GET",
-                                        f"{mock}/mock/requests",
-                                        params={"key": "gpt-4o"},
-                                        headers={"Accept-Encoding": "identity"},
-                                        timeout=2,
-                                        trust_env=False,
-                                    ) as response:
-                                        response.raise_for_status()
-                                        for chunk in response.iter_raw():
-                                            if (
-                                                time.monotonic() >= deadline
-                                                or len(body) + len(chunk) > 262144
-                                            ):
-                                                raise ValueError("diagnostic collection bound")
-                                            body.extend(chunk)
-                                    requests = json.loads(body)["requests"]
-                                    summary["request_count"] = len(requests)
-                                    summary["requests"] = []
-                                    for request in requests[-8:]:
-                                        tools = request.get("tools") or []
-                                        names = MockState.tool_names({"tools": tools[:128]})
-                                        summary["requests"].append(
-                                            {
-                                                "tool_count": len(tools),
-                                                "tool_scan_truncated": len(tools) > 128,
-                                                "send_result_seen": any(
-                                                    entry.get("call_id") == "send"
-                                                    and entry.get("type") == "function_call_output"
-                                                    for entry in request.get("input", [])
-                                                    if isinstance(entry, dict)
-                                                ),
-                                                "user_marker_present": (
-                                                    "MANAGER_SEND"
-                                                    in MockState._user_input_text(request)
-                                                ),
-                                                "known_tools": sorted(
-                                                    names
-                                                    & {
-                                                        "mcp__omnigent",
-                                                        "mcp__omnigent__sys_session_message",
-                                                        "sys_session_message",
-                                                    }
-                                                ),
-                                            }
-                                        )
-                                except (
-                                    httpx.HTTPError,
-                                    ValueError,
-                                    TypeError,
-                                    KeyError,
-                                    AttributeError,
-                                ) as error:
-                                    summary["collection_error"] = type(error).__name__
-                                return (
-                                    "MANAGER_SEND diagnostic: "
-                                    + json.dumps(summary, ensure_ascii=True)[:4096]
-                                )
-
                             with contextlib.suppress(Exception):
-                                failure.add_note(diagnostic_note())
+                                marker = (
+                                    "SCHEDULED_MANAGER_TASK"
+                                    if text == "SCHEDULED_MANAGER_DONE"
+                                    else "MANAGER_SEND"
+                                )
+                                failure.add_note(
+                                    diagnostic_note(last_count, last_rendered, marker)
+                                )
                         raise
                     finally:
                         last_rendered = ""
@@ -255,7 +325,13 @@ def test_private_manager_launch_send_read_and_sharing(
                             send(session, probe)
                         return False
 
-                    poll_until(tools_ready, timeout_s=90)
+                    try:
+                        poll_until(tools_ready, timeout_s=90)
+                    except AssertionError as failure:
+                        if diagnostic_only:
+                            with contextlib.suppress(Exception):
+                                failure.add_note(diagnostic_note(None, "", probe))
+                        raise
 
                 sessions = []
                 for title in ("Manager", "Worker"):

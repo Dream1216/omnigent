@@ -149,7 +149,7 @@
   "source_intrusion_budget": {
     "max_active_patches": 9,
     "max_direct_upstream_files": 287,
-    "max_upstream_net_added_loc": 14929,
+    "max_upstream_net_added_loc": 15048,
     "min_isolated_custom_code_ratio": 0.85
   },
   "source_intrusion_budget_revision": {
@@ -1669,6 +1669,19 @@
       ],
       "changed_test_paths": [
         "tests/harnesses/codex_native/test_executor_backend.py"
+      ]
+    },
+    "bounded_two_case_orchestration_diagnostic": {
+      "request_sha256": "54dc37820630b4093f8586581f36a02264f04f4fa312febd0b23f043cc9d0283",
+      "scope": "Bounded diagnostic only for the two original private-orchestration Codex E2E failures; explicit existing stderr optin and existing bounded mock/item shape notes. Product runtime/source8efa, model, assertions, timing and isolation remain unchanged. Existing necessary-repair authority applies; no new human approval is claimed.",
+      "prior_scope_sha256": "e240863fdef4e6498718b346e5066c3b9071e1cbddd63a9a37b3ea10bb0c5e4c",
+      "changed_runtime_paths": [],
+      "changed_test_paths": [
+        "tests/e2e/test_private_session_orchestration.py"
+      ],
+      "changed_CI_paths": [
+        ".github/workflows/e2e.yml",
+        ".github/actions/e2e-run/action.yml"
       ]
     }
   }

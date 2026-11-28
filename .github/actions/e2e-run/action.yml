@@ -14,6 +14,10 @@ inputs:
     description: One observed Codex offline-send case; never the full merge gate.
     required: false
     default: "false"
+  diagnostic_private_orchestration:
+    description: Two observed Codex orchestration cases; never the full merge gate.
+    required: false
+    default: "false"
   dependency_smoke:
     description: Deprecated; removal in 0.21.0. Run compatibility smoke only.
     required: false
@@ -187,6 +191,8 @@ runs:
       shell: bash
       env:
         DIAGNOSTIC_S5_INPUT: ${{ inputs.diagnostic_s5_codex_send }}
+        DIAGNOSTIC_PRIVATE_INPUT: ${{ inputs.diagnostic_private_orchestration }}
+        OMNIGENT_E2E_PRIVATE_ORCHESTRATION_DIAGNOSTIC: ${{ inputs.diagnostic_private_orchestration }}
         PARALLELISM_INPUT: ${{ inputs.parallelism }}
         SHARD_ID: ${{ inputs.shard_id }}
         NUM_SHARDS: ${{ inputs.num_shards }}
@@ -212,6 +218,16 @@ runs:
           EXTRA_ARGS+=(-m "not nightly")
         fi
 
+        for selector in "$DIAGNOSTIC_S5_INPUT" "$DIAGNOSTIC_PRIVATE_INPUT"; do
+          if [[ "$selector" != "true" && "$selector" != "false" ]]; then
+            echo "Invalid bounded diagnostic selector" >&2
+            exit 1
+          fi
+        done
+        if [[ "$DIAGNOSTIC_S5_INPUT" == "true" && "$DIAGNOSTIC_PRIVATE_INPUT" == "true" ]]; then
+          echo "Diagnostic selectors are mutually exclusive" >&2
+          exit 1
+        fi
         TEST_TARGETS=(tests/e2e/)
         if [[ "$DIAGNOSTIC_S5_INPUT" == "true" ]]; then
           if [[ "$SHARD_ID" != "0" || "$NUM_SHARDS" != "1" || "$NIGHTLY_FULL" == "true" ]]; then
@@ -224,7 +240,17 @@ runs:
             'tests/e2e/resilience/scenarios/test_s5_host_offline_user_acts.py::test_s5_owned_log_tails_are_bounded_and_redacted'
           )
           EXTRA_ARGS+=(--reruns 0)
-        elif [[ "$DIAGNOSTIC_S5_INPUT" != "false" ]]; then
+        elif [[ "$DIAGNOSTIC_PRIVATE_INPUT" == "true" ]]; then
+          if [[ "$SHARD_ID" != "0" || "$NUM_SHARDS" != "1" || "$NIGHTLY_FULL" == "true" || "$DEPENDENCY_SMOKE" == "true" ]]; then
+            echo "Invalid bounded private-orchestration diagnostic shape" >&2
+            exit 1
+          fi
+          TEST_TARGETS=(
+            'tests/e2e/test_private_session_orchestration.py::test_private_manager_launch_send_read_and_sharing[default-codex-native]'
+            'tests/e2e/test_private_session_orchestration.py::test_private_manager_launch_send_read_and_sharing[kill-switch-codex-native]'
+          )
+          EXTRA_ARGS+=(--reruns 0)
+        elif [[ "$DIAGNOSTIC_S5_INPUT" != "false" || "$DIAGNOSTIC_PRIVATE_INPUT" != "false" ]]; then
           echo "Invalid S5 diagnostic selector" >&2
           exit 1
         fi
@@ -247,11 +273,11 @@ runs:
           --junitxml="$E2E_TMP_BASE/junit.xml" \
           -v --tb=long --showlocals --log-level=INFO -r a \
           "${EXTRA_ARGS[@]}" \
-          || { rc=$?; [ "$rc" -eq 5 ] && [ "$DEPENDENCY_SMOKE" != "true" ] && echo "::notice::No tests collected in this shard; treating as a pass." || exit "$rc"; }
+          || { rc=$?; [ "$rc" -eq 5 ] && [ "$DEPENDENCY_SMOKE" != "true" ] && [ "$DIAGNOSTIC_S5_INPUT" != "true" ] && [ "$DIAGNOSTIC_PRIVATE_INPUT" != "true" ] && echo "::notice::No tests collected in this shard; treating as a pass." || exit "$rc"; }
 
     - name: Upload server logs on failure
       # cancelled() too: failure() misses step timeouts (#426).
-      if: ${{ failure() || cancelled() }}
+      if: ${{ failure() || cancelled() || inputs.diagnostic_private_orchestration == 'true' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
         name: e2e-server-logs-${{ github.run_id }}-shard${{ inputs.shard_id }}${{ inputs.artifact_suffix }}
