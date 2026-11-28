@@ -225,7 +225,7 @@ def apply_source_patch(source, patch=None):
 
 def source_tree(source, stage):
     files, links = [], []
-    for file in sorted(source.rglob("*")):
+    for file in sorted(source.rglob("*"), key=lambda path: path.relative_to(source).as_posix()):
         name = file.relative_to(source).as_posix()
         if file.is_symlink():
             links.append({"path": name, "link": os.readlink(file), "mode": 0o777})
