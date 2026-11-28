@@ -25,7 +25,7 @@
   "source_intrusion_budget": {
     "max_active_patches": 9,
     "max_direct_upstream_files": 287,
-    "max_upstream_net_added_loc": 14652,
+    "max_upstream_net_added_loc": 14709,
     "min_isolated_custom_code_ratio": 0.85
   },
   "upgrade_024_finite_approval": {
@@ -45,6 +45,17 @@
       "changed_test_paths": [
         "tests/harnesses/codex_native/test_executor_backend.py"
       ]
+    },
+    "native_cli_probe_read_fix": {
+      "request_sha256": "54dc37820630b4093f8586581f36a02264f04f4fa312febd0b23f043cc9d0283",
+      "scope": "Minimal correction of native CLI startup capability output truncation found during the authorized real-tool acceptance; original output limit, deadlines, feature checks and isolation retained.",
+      "prior_scope_sha256": "9cb058456a89729178cc73b0e41d132f6e7dd9b47ef76206509b85ab41f75aef",
+      "changed_runtime_paths": [
+        "omnigent/harnesses/codex_native/executor_backend.py"
+      ],
+      "changed_test_paths": [
+        "tests/harnesses/codex_native/test_executor_backend.py"
+      ]
     }
   },
   "controller_budget_scope": {
@@ -54,6 +65,6 @@
     "current_controller_file_ceiling": 287,
     "same_final_Main_required": true,
     "image_rebuild_or_origin_exception": false,
-    "current_controller_baseline_sha256": "3c47181ac3222c14e9435d87c4d1071915de8b4014b4c04256f22e64c522e82d"
+    "current_controller_baseline_sha256": "0ea844e863ac4132863a83276122488b6d4f7094ba5f5f6b324e0102ed97f9fb"
   }
 }
