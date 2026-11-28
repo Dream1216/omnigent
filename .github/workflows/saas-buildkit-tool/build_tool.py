@@ -27,6 +27,21 @@ BUILD_JOB, SIGN_JOB = "Build tool only", "Sign tool only"
 BUILD_UPLOAD, SIGN_UPLOAD = "Upload raw tool", "Upload signed tool"
 RAW_NAME, SIGNED_NAME = "buildkit-tool-raw", "buildkit-tool-signed"
 SLSA, SPDX = "https://slsa.dev/provenance/v1", "https://spdx.dev/Document/v2.3"
+TOOL_SOURCE = "https://github.com/Dream1216/omnigent/tool-retained-source/v1"
+RETAINED_SOURCE = {
+    "revision": "970dc6eb62c31bae77dcd6cfa926a39401a82b0c",
+    "run_id": 46183244153,
+    "attempt": 1,
+    "job_id": 141097496938,
+    "artifact_id": 15278372836,
+    "artifact_sha256": "53705b1ef75b6aec6ccd6281f2f0c0b039102602470b2cace0bd7df7bddec25b",
+    "artifact_bytes": 203886874,
+}
+RETAINED_CI_PATHS = {
+    WORKFLOW,
+    WORKFLOW.removesuffix(".yml") + "/build_tool.py",
+    WORKFLOW.removesuffix(".yml") + "/test_build_tool.py",
+}
 PAYLOAD = {
     "buildkitd",
     "tool.oci.tar",
@@ -371,6 +386,56 @@ def build(directory):
         output.write("oci_digest=" + image_digest + "\n")
 
 
+def source_context(signed=False):
+    selected = os.environ.get("RETAINED_SOURCE", "")
+    if selected and not signed:
+        supplied = json.loads(selected)
+        require(supplied == RETAINED_SOURCE, "retained source coordinates differ")
+        require(
+            all(type(supplied[k]) is type(v) for k, v in RETAINED_SOURCE.items()),
+            "retained source coordinate types differ",
+        )
+        return supplied
+    return {
+        "revision": os.environ["GITHUB_SHA"],
+        "run_id": int(os.environ["GITHUB_RUN_ID"]),
+        "attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
+    }
+
+
+def check_retained_controller():
+    if not os.environ.get("RETAINED_SOURCE", ""):
+        return
+    source = source_context()
+    run(["git", "merge-base", "--is-ancestor", source["revision"], os.environ["GITHUB_SHA"]])
+    changed = (
+        run(
+            [
+                "git",
+                "diff",
+                "--no-renames",
+                "--name-status",
+                source["revision"],
+                os.environ["GITHUB_SHA"],
+                "--",
+            ]
+        )
+        .decode()
+        .splitlines()
+    )
+    require(
+        bool(changed)
+        and all(row.startswith("M\t") and row[2:] in RETAINED_CI_PATHS for row in changed),
+        "retained signer contains changes outside explicit CI-only paths",
+    )
+    for name in ["source.lock.json", "single-id-devpts.patch"]:
+        path = WORKFLOW.removesuffix(".yml") + "/" + name
+        require(
+            run(["git", "show", source["revision"] + ":" + path]) == (HERE / name).read_bytes(),
+            "retained source material differs",
+        )
+
+
 def check_payload(directory):
     binding = json.loads((directory / "binding.json").read_bytes())
     require(
@@ -379,12 +444,12 @@ def check_payload(directory):
     )
     require(
         binding["repository"] == os.environ["GITHUB_REPOSITORY"]
-        and binding["policy_revision"] == os.environ["GITHUB_SHA"],
+        and binding["policy_revision"] == source_context()["revision"],
         "tool controller identity differs",
     )
     require(
-        binding["run_id"] == int(os.environ["GITHUB_RUN_ID"])
-        and binding["attempt"] == int(os.environ["GITHUB_RUN_ATTEMPT"]),
+        binding["run_id"] == source_context()["run_id"]
+        and binding["attempt"] == source_context()["attempt"],
         "tool producer attempt differs",
     )
     require(
@@ -548,7 +613,8 @@ def check_oci(directory):
 
 
 def producer_job(workflow_run, jobs, signed):
-    attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+    context = source_context(signed)
+    attempt = context["attempt"]
     require(jobs["total_count"] <= 100, "job API page is incomplete")
     job_name, upload_name = (SIGN_JOB, SIGN_UPLOAD) if signed else (BUILD_JOB, BUILD_UPLOAD)
     matches = [row for row in jobs["jobs"] if row["name"] == job_name]
@@ -558,13 +624,21 @@ def producer_job(workflow_run, jobs, signed):
         workflow_run["path"] == WORKFLOW
         and workflow_run["event"] == "workflow_dispatch"
         and workflow_run["head_branch"] == "main"
-        and workflow_run["head_sha"] == os.environ["GITHUB_SHA"]
+        and workflow_run["head_sha"] == context["revision"]
         and workflow_run["run_attempt"] == attempt
         and job.get("runner_group_name") == "GitHub Actions"
         and "ubuntu-24.04" in job.get("labels", [])
         and "self-hosted" not in job.get("labels", []),
         "producer workflow/hosted-runner differs",
     )
+    if not signed and os.environ.get("RETAINED_SOURCE", ""):
+        require(
+            workflow_run["id"] == context["run_id"]
+            and workflow_run["status"] == "completed"
+            and workflow_run["conclusion"] == "failure"
+            and job["id"] == context["job_id"],
+            "retained original failed workflow or successful build job identity differs",
+        )
     uploads = [row for row in job["steps"] if row["name"] == upload_name]
     require(len(uploads) == 1, "original upload step is ambiguous")
     return job, uploads[0]
@@ -576,12 +650,13 @@ def receive(directory, artifact_id, expected_digest, signed):
 
     directory.mkdir(parents=True, exist_ok=False)
     repository = os.environ["GITHUB_REPOSITORY"]
-    run_id, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
+    context = source_context(signed)
+    run_id, attempt = context["run_id"], context["attempt"]
 
     def api(path):
         return json.loads(run(["gh", "api", "repos/" + repository + "/" + path]))
 
-    workflow_run = api("actions/runs/" + str(run_id))
+    workflow_run = api(f"actions/runs/{run_id}/attempts/{attempt}")
     jobs = api(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
     job, upload = producer_job(workflow_run, jobs, signed)
     metadata = api("actions/artifacts/" + str(artifact_id))
@@ -590,7 +665,16 @@ def receive(directory, artifact_id, expected_digest, signed):
         {
             "run": {
                 key: workflow_run.get(key)
-                for key in ["id", "head_sha", "head_branch", "run_attempt", "path", "event"]
+                for key in [
+                    "id",
+                    "head_sha",
+                    "head_branch",
+                    "run_attempt",
+                    "path",
+                    "event",
+                    "status",
+                    "conclusion",
+                ]
             },
             "job_id": job["id"],
             "upload_step": upload,
@@ -613,13 +697,20 @@ def receive(directory, artifact_id, expected_digest, signed):
         re.fullmatch(r"sha256:[a-f0-9]{64}", expected_digest)
         and metadata["digest"] == expected_digest
         and metadata["workflow_run"]["id"] == run_id
-        and metadata["workflow_run"]["head_sha"] == os.environ["GITHUB_SHA"]
+        and metadata["workflow_run"]["head_sha"] == context["revision"]
         and metadata["name"] == (SIGNED_NAME if signed else RAW_NAME)
         and metadata["expired"] is False
         and type(metadata["size_in_bytes"]) is int
         and 0 < metadata["size_in_bytes"] <= 1024**3,
         "artifact differs from original native upload",
     )
+    if not signed and os.environ.get("RETAINED_SOURCE", ""):
+        require(
+            artifact_id == context["artifact_id"]
+            and expected_digest == "sha256:" + context["artifact_sha256"]
+            and metadata["size_in_bytes"] == context["artifact_bytes"],
+            "retained original ZIP coordinate/bytes differ",
+        )
     archive = directory / "original.zip"
     download_artifact_bytes(
         artifact_id,
@@ -632,7 +723,7 @@ def receive(directory, artifact_id, expected_digest, signed):
         metadata,
         workflow_run,
         job,
-        revision=os.environ["GITHUB_SHA"],
+        revision=context["revision"],
         artifact_name=SIGNED_NAME if signed else RAW_NAME,
         upload_step=upload,
         archive=archive,
@@ -673,7 +764,7 @@ def receive(directory, artifact_id, expected_digest, signed):
                 shutil.copyfileobj(source, output, length=65536)
     identity = {
         "repository": repository,
-        "revision": os.environ["GITHUB_SHA"],
+        "revision": context["revision"],
         "workflow": WORKFLOW,
         "run_id": run_id,
         "attempt": attempt,
@@ -685,41 +776,24 @@ def receive(directory, artifact_id, expected_digest, signed):
         "artifact_sha256": metadata["digest"],
         "artifact_bytes": metadata["size_in_bytes"],
     }
+    if not signed and os.environ.get("RETAINED_SOURCE", ""):
+        identity["original_workflow_status"] = workflow_run["status"]
+        identity["original_workflow_conclusion"] = workflow_run["conclusion"]
     save(directory / "NATIVE-IDENTITY.PUBLIC.json", identity)
     check_oci(extracted)
     return extracted, identity
 
 
 def provenance(binding, identity):
+    """Custom source claim; never label the signer as the original compiler."""
     return {
-        "buildDefinition": {
-            "buildType": "https://github.com/"
-            + os.environ["GITHUB_REPOSITORY"]
-            + "/tool-build/v1",
-            "externalParameters": {"lock": LOCK, "binding": binding, "nativeProducer": identity},
-            "resolvedDependencies": [
-                {
-                    "uri": "git+https://github.com/moby/buildkit",
-                    "digest": {"gitCommit": LOCK["commit"]},
-                },
-                {
-                    "uri": LOCK["base_image"],
-                    "digest": {"sha256": LOCK["base_image"].split("@sha256:")[1]},
-                },
-            ],
-        },
-        "runDetails": {
-            "builder": {
-                "id": "https://github.com/"
-                + os.environ["GITHUB_REPOSITORY"]
-                + "/"
-                + WORKFLOW
-                + "@refs/heads/main"
-            },
-            "metadata": {
-                "invocationId": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}/attempts/{os.environ['GITHUB_RUN_ATTEMPT']}"
-            },
-        },
+        "schema": "tool-retained-source/v1",
+        "material_lock": LOCK,
+        "signed_payload_binding": binding,
+        "original_native_builder": identity,
+        "attestation_controller": source_context(signed=True) | {"workflow": WORKFLOW},
+        "compiler_executed_by_signer": False,
+        "original_overall_workflow_success_claimed": False,
     }
 
 
@@ -867,7 +941,7 @@ def verify(directory, raw_id, raw_digest, signed_id, signed_digest):
         verify_statement(
             signed / name,
             signed / "bundles/files.json",
-            SLSA,
+            TOOL_SOURCE,
             expected,
             {name},
             evidence / (name + ".verification.json"),
@@ -875,7 +949,7 @@ def verify(directory, raw_id, raw_digest, signed_id, signed_digest):
     verify_statement(
         signed / "tool-manifest.json",
         signed / "bundles/oci.json",
-        SLSA,
+        TOOL_SOURCE,
         expected,
         {"registry.invalid/buildkit-tool"},
         evidence / "OCI.verification.json",
@@ -898,6 +972,8 @@ def verify(directory, raw_id, raw_digest, signed_id, signed_digest):
             "binary_sha256": digest(signed / "buildkitd"),
             "raw_native_identity": raw_identity,
             "signer_native_identity": signed_identity,
+            "source_predicate_type": TOOL_SOURCE,
+            "source_predicate": expected,
             "full_scan_once": True,
             "native_RUN_or_cancellation_or_production_qualified": False,
         },
@@ -905,6 +981,8 @@ def verify(directory, raw_id, raw_digest, signed_id, signed_digest):
 
 
 def static():
+    if os.environ.get("RETAINED_SOURCE", ""):
+        source_context()
     require(
         LOCK["schema"] == 1
         and LOCK["external_component_scope"] == {"files": 2, "net_added_lines": 185},
@@ -929,7 +1007,7 @@ def main():
     parser.add_argument("action", choices=["static", "build", "prepare-sign", "verify"])
     parser.add_argument("--directory", type=Path)
     for name in ["raw-id", "signed-id"]:
-        parser.add_argument("--" + name, type=int)
+        parser.add_argument("--" + name, type=lambda value: int(value) if value else None)
     for name in ["raw-digest", "signed-digest"]:
         parser.add_argument("--" + name)
     args = parser.parse_args()
@@ -947,7 +1025,18 @@ def main():
         args.directory is not None and not args.directory.exists(),
         "operation exists: preserve and read original evidence, never replay",
     )
+    check_retained_controller()
+    if os.environ.get("RETAINED_SOURCE", ""):
+        retained = source_context()
+        require(
+            args.raw_id in {None, "", retained["artifact_id"]}
+            and args.raw_digest
+            in {None, "", retained["artifact_sha256"], "sha256:" + retained["artifact_sha256"]},
+            "raw flags differ from explicit retained source",
+        )
+        args.raw_id, args.raw_digest = retained["artifact_id"], retained["artifact_sha256"]
     if args.action == "build":
+        require(not os.environ.get("RETAINED_SOURCE", ""), "retained dispatch must not rebuild")
         build(args.directory)
     elif args.action == "prepare-sign":
         prepare_sign(args.directory, args.raw_id, args.raw_digest)
