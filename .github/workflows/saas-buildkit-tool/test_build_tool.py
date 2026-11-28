@@ -174,6 +174,25 @@ class ArtifactContracts(unittest.TestCase):
         }
         self.rebind()
 
+    def test_source_tree_uses_full_relative_path_order_and_rejects_changed_bytes(self):
+        source = self.root / "source"
+        (source / "a").mkdir(parents=True)
+        (source / "a.go").write_bytes(b"flat")
+        (source / "a/b.go").write_bytes(b"nested")
+        expected = [
+            {"path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+            for name, data in [("a.go", b"flat"), ("a/b.go", b"nested")]
+        ]
+        self.lock["source_tree"] = {
+            "symlinks": [],
+            "pre_regular_files": 2,
+            "pre_content_canonical_sha256": hashlib.sha256(tool.encoded(expected)).hexdigest(),
+        }
+        tool.source_tree(source, "pre")
+        (source / "a.go").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "source tree differs"):
+            tool.source_tree(source, "pre")
+
     def rebind(self):
         self.binding["files"] = {
             name: {
