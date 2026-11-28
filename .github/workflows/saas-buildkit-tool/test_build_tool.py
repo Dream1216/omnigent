@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import struct
 import tarfile
 import tempfile
 import unittest
@@ -19,6 +20,25 @@ HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("tool_controller", HERE / "build_tool.py")
 tool = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(tool)
+
+
+def elf_fixture(module, version):
+    def varstr(value):
+        data = value.encode()
+        length, prefix = len(data), bytearray()
+        while length >= 128:
+            prefix.append((length & 127) | 128)
+            length >>= 7
+        return bytes(prefix) + bytes([length]) + data
+
+    header = bytearray(120)
+    header[:6] = b"\x7fELF\x02\x01"
+    struct.pack_into("<H", header, 18, 62)
+    struct.pack_into("<Q", header, 32, 64)
+    struct.pack_into("<HH", header, 54, 56, 1)
+    struct.pack_into("<I", header, 64, 1)
+    info = b"\xff Go buildinf:" + bytes([8, 2]) + b"\x00" * 16
+    return bytes(header) + info + varstr(version) + varstr("x" * 16 + module + "y" * 16)
 
 
 class ArtifactContracts(unittest.TestCase):
@@ -70,15 +90,38 @@ class ArtifactContracts(unittest.TestCase):
             "registry.invalid/base@sha256:" + hashlib.sha256(anchor).hexdigest()
         )
         (self.artifact / "base-index.json").write_bytes(anchor)
-        binary = (
-            b"\x7fELF\x02\x01" + b"\x00" * 12 + b"\x3e\x00" + b"fixture-not-an-executable-tool"
+        for name in tool.TOOLS:
+            module = "path\tgithub.com/moby/buildkit/cmd/" + name + "\n"
+            module += "build\tCGO_ENABLED=0\n"
+            module += "dep\tgithub.com/moby/go-archive\tv0.3.0\t\n"
+            if name == "buildkit-runc":
+                module = (
+                    "mod\tgithub.com/opencontainers/runc\t"
+                    + self.lock["runc"]["module_version"]
+                    + "\t\n"
+                    + "build\tvcs.revision="
+                    + self.lock["runc"]["source_revision"]
+                    + "\n"
+                )
+            (self.artifact / name).write_bytes(elf_fixture(module, "go" + self.lock["go_version"]))
+        self.lock["runc"].update(
+            sha256=tool.digest(self.artifact / "buildkit-runc"),
+            bytes=(self.artifact / "buildkit-runc").stat().st_size,
+            go_version="go" + self.lock["go_version"],
+            module_info_sha256=hashlib.sha256(module.encode()).hexdigest(),
         )
-        (self.artifact / "buildkitd").write_bytes(binary)
         (self.artifact / "source.tar.gz").write_bytes(b"fixed-source-fixture")
         self.lock["archive_sha256"] = tool.digest(self.artifact / "source.tar.gz")
         self.lock_patch = patch.object(tool, "LOCK", self.lock)
         self.lock_patch.start()
         self.addCleanup(self.lock_patch.stop)
+        # This fixture isolates the OCI overlay contract from the real supplier proof.
+        source_mock = patch.object(tool, "carrier_source", return_value={"fixture": True})
+        contents_mock = patch.object(tool, "carrier_contents", return_value=None)
+        source_mock.start()
+        contents_mock.start()
+        self.addCleanup(source_mock.stop)
+        self.addCleanup(contents_mock.stop)
         manifest, image_digest = tool.assemble(
             self.layout,
             self.artifact / "base-index.json",
@@ -87,10 +130,37 @@ class ArtifactContracts(unittest.TestCase):
             "a" * 40,
         )
         (self.artifact / "tool-manifest.json").write_bytes(manifest)
-        (self.artifact / "tool.spdx.json").write_bytes(b'{"spdxVersion":"SPDX-2.3"}')
+        spdx = {
+            "spdxVersion": "SPDX-2.3",
+            "packages": [
+                {"name": name, "versionInfo": version}
+                for name, version in self.lock["carrier"]["packages"].items()
+            ],
+        }
+        syft = {
+            "artifacts": [
+                {"name": name, "version": version, "type": "apk"}
+                for name, version in self.lock["carrier"]["packages"].items()
+            ]
+        }
+        syft["artifacts"] += [
+            {
+                "name": "stdlib",
+                "version": "go" + self.lock["go_version"],
+                "locations": [{"path": "/usr/bin/" + name}],
+            }
+            for name in tool.TOOLS
+        ]
+        spdx = tool.add_supplier_static_components(spdx)
+        (self.artifact / "tool.spdx.json").write_bytes(tool.encoded(spdx))
+        (self.artifact / "tool.syft.json").write_bytes(tool.encoded(syft))
+        (self.artifact / "components.json").write_bytes(
+            tool.encoded(tool.component_inventory(self.artifact))
+        )
+        (self.artifact / "carrier-source.json").write_bytes(tool.encoded({"fixture": True}))
         (self.artifact / "tests.log").write_bytes(b"pure fixture")
         self.binding = {
-            "schema": 1,
+            "schema": 2,
             "repository": "owner/project",
             "policy_revision": "a" * 40,
             "run_id": 123,
@@ -158,7 +228,7 @@ class ArtifactContracts(unittest.TestCase):
         self.binding["oci_digest"] = updated["digest"]
         self.rebind()
 
-    def test_one_binary_roundtrip_preserves_parent_execution_fields(self):
+    def test_three_binary_roundtrip_preserves_parent_execution_fields(self):
         _, manifest = tool.check_oci(self.artifact)
         layout = self.root / "checked-layout"
         config = json.loads(tool.blob(layout, manifest["config"]).read_bytes())
@@ -226,57 +296,76 @@ class ArtifactContracts(unittest.TestCase):
             self.assertIn("--source-digest", command.call_args.args[0])
             self.assertIn("--signer-digest", command.call_args.args[0])
 
-    def test_zero_context_patch_reaches_reviewed_source_postimages(self):
-        # Exact official preimage; no Go compiler or full source tree is needed.
+    def test_zero_context_devpts_port_reaches_exact_postimages(self):
         original = (
-            'package specconv\n\nimport (\n\t"strings"\n\n\t'
-            'specs "github.com/opencontainers/runtime'
-            '-spec/specs-go"\n)\n\n// ToRootless convert'
-            's spec to be compatible with "rootless" '
-            "runc.\n// * Remove /sys mount\n// * Remove"
-            " cgroups\n//\n// See docs/rootless.md for "
-            "the supported runc revision.\nfunc ToRoot"
-            "less(spec *specs.Spec) error {\n\t// Remov"
-            "e /sys mount because we can't mount /sys"
-            " when the daemon netns\n\t// is not unshar"
-            "ed from the host.\n\t//\n\t// Instead, we co"
-            "uld bind-mount /sys from the host, howev"
-            "er, `rbind, ro`\n\t// does not make /sys/f"
-            "s/cgroup read-only (and we can't bind-mo"
-            "unt /sys\n\t// without rbind)\n\t//\n\t// PR f"
-            "or making /sys/fs/cgroup read-only is pr"
-            "oposed, but it is very\n\t// complicated: "
-            "https://github.com/opencontainers/runc/p"
-            "ull/1869\n\t//\n\t// For buildkit usecase, w"
-            "e suppose we don't need to provide /sys "
-            "to\n\t// containers and remove /sys mount "
-            "as a workaround.\n\tvar mounts []specs.Mou"
-            "nt\n\tfor _, mount := range spec.Mounts {\n"
-            "\t\tif strings.HasPrefix(mount.Destination"
-            ', "/sys") {\n\t\t\tcontinue\n\t\t}\n\t\tmounts = a'
-            "ppend(mounts, mount)\n\t}\n\tspec.Mounts = m"
-            "ounts\n\n\t// Remove cgroups so as to avoid"
-            " `container_linux.go:337: starting conta"
-            'iner process caused "process_linux.go:28'
-            "0: applying cgroup configuration for pro"
-            'cess caused \\"mkdir /sys/fs/cgroup/cpuse'
-            't/buildkit: permission denied\\""`\n\tspec.'
-            "Linux.Resources = nil\n\tspec.Linux.Cgroup"
-            'sPath = ""\n\treturn nil\n}\n'
+            'package specconv\n\nimport (\n\t"string'
+            's"\n\n\tspecs "github.com/opencontaine'
+            'rs/runtime-spec/specs-go"\n)\n\n// ToR'
+            "ootless converts spec to be compati"
+            'ble with "rootless" runc.\n// * Remo'
+            "ve /sys mount\n// * Remove cgroups\n/"
+            "/\n// It returns the destinations of"
+            " the mounts it removed. A rootful r"
+            "untime creates these\n// directories"
+            " in the rootfs while setting the mo"
+            "unts up, so the caller needs to cre"
+            "ate\n// them as well for the mount p"
+            "oints left behind not to depend on "
+            "the rootless mode.\n//\n// See docs/r"
+            "ootless.md for the supported runc r"
+            "evision.\nfunc ToRootless(spec *spec"
+            "s.Spec) ([]string, error) {\n\t// Rem"
+            "ove /sys mount because we can't mou"
+            "nt /sys when the daemon netns\n\t// i"
+            "s not unshared from the host.\n\t//\n\t"
+            "// Instead, we could bind-mount /sy"
+            "s from the host, however, `rbind, r"
+            "o`\n\t// does not make /sys/fs/cgroup"
+            " read-only (and we can't bind-mount"
+            " /sys\n\t// without rbind)\n\t//\n\t// PR"
+            " for making /sys/fs/cgroup read-onl"
+            "y is proposed, but it is very\n\t// c"
+            "omplicated: https://github.com/open"
+            "containers/runc/pull/1869\n\t//\n\t// F"
+            "or buildkit usecase, we suppose we "
+            "don't need to provide /sys to\n\t// c"
+            "ontainers and remove /sys mount as "
+            "a workaround.\n\tvar mounts []specs.M"
+            "ount\n\tvar removed []string\n\tfor _, "
+            "mount := range spec.Mounts {\n\t\tif s"
+            "trings.HasPrefix(mount.Destination,"
+            ' "/sys") {\n\t\t\tremoved = append(remo'
+            "ved, mount.Destination)\n\t\t\tcontinue"
+            "\n\t\t}\n\t\tmounts = append(mounts, moun"
+            "t)\n\t}\n\tspec.Mounts = mounts\n\n\t// Re"
+            "move cgroups so as to avoid `contai"
+            "ner_linux.go:337: starting containe"
+            'r process caused "process_linux.go:'
+            "280: applying cgroup configuration "
+            'for process caused \\"mkdir /sys/fs/'
+            "cgroup/cpuset/buildkit: permission "
+            'denied\\""`\n\tspec.Linux.Resources = '
+            'nil\n\tspec.Linux.CgroupsPath = ""\n\tr'
+            "eturn removed, nil\n}\n"
         )
-        preimage = self.root / "tiny-source"
-        file = preimage / "util/rootless/specconv/specconv_linux.go"
-        file.parent.mkdir(parents=True)
-        file.write_text(original)
+        source = self.root / "tiny-source"
+        target = source / "util/rootless/specconv/specconv_linux.go"
+        target.parent.mkdir(parents=True)
+        target.write_text(original)
         self.assertEqual(
-            tool.digest(file),
+            tool.digest(target),
             tool.LOCK["source_files"]["util/rootless/specconv/specconv_linux.go"],
         )
-        patch = (HERE / "single-id-devpts.patch").read_text()
-        self.assertEqual(patch, "\n".join(line.rstrip() for line in patch.splitlines()) + "\n")
-        tool.apply_source_patch(preimage)
-        for name, expected in tool.LOCK["patched_files"].items():
-            self.assertEqual(tool.digest(preimage / name), expected)
+        text = (HERE / "single-id-devpts.patch").read_text()
+        self.assertEqual(text, "\n".join(line.rstrip() for line in text.splitlines()) + "\n")
+        sections = ["--- a/" + part for part in text.split("--- a/")[1:]]
+        selected = "".join(part for part in sections if part.startswith("--- a/util/rootless/"))
+        fixed = self.root / "devpts.patch"
+        fixed.write_text(selected)
+        tool.apply_source_patch(source, fixed)
+        for name in ["specconv_linux.go", "specconv_linux_test.go"]:
+            path = "util/rootless/specconv/" + name
+            self.assertEqual(tool.digest(source / path), tool.LOCK["patched_files"][path])
 
     def test_pinned_action_spdx_23_predicate_fixture(self):
         # actions/attest@1e69f48 src/sbom.ts generateSPDXPredicate returns type/params.
@@ -284,6 +373,7 @@ class ArtifactContracts(unittest.TestCase):
             "spdxVersion": "SPDX-2.3",
             "SPDXID": "SPDXRef-DOCUMENT",
             "name": "tool-fixture",
+            "packages": json.loads((self.artifact / "tool.spdx.json").read_bytes())["packages"],
         }
         action_predicate = {
             "type": "https://spdx.dev/Document/v2.3",
@@ -333,105 +423,55 @@ class ArtifactContracts(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exactly SPDX-2.3"):
             tool.check_payload(self.artifact)
 
-    def test_retained_source_and_signer_are_separate_and_coordinates_exact(self):
-        original = copy.deepcopy(tool.RETAINED_SOURCE)
-        with patch.dict(os.environ, {"RETAINED_SOURCE": json.dumps(original)}):
-            self.assertEqual(tool.source_context(), original)
-            self.assertEqual(tool.source_context(signed=True)["revision"], "a" * 40)
-            self.assertEqual(tool.source_context(signed=True)["run_id"], 123)
-            for field in original:
-                wrong = copy.deepcopy(original)
-                wrong[field] = 2 if isinstance(wrong[field], int) else "changed"
-                with (
-                    patch.dict(os.environ, {"RETAINED_SOURCE": json.dumps(wrong)}),
-                    self.assertRaisesRegex(ValueError, "coordinates differ"),
-                ):
-                    tool.source_context()
-
-    def test_retained_payload_keeps_original_binding_and_custom_claim(self):
-        self.binding.update(
-            policy_revision=tool.RETAINED_SOURCE["revision"], run_id=tool.RETAINED_SOURCE["run_id"]
-        )
-        self.rebind()
-        with patch.dict(os.environ, {"RETAINED_SOURCE": json.dumps(tool.RETAINED_SOURCE)}):
-            tool.check_payload(self.artifact)
-            claim = tool.provenance(self.binding, {"revision": self.binding["policy_revision"]})
-            self.assertEqual(claim["attestation_controller"]["revision"], "a" * 40)
-            self.assertEqual(
-                claim["original_native_builder"]["revision"], tool.RETAINED_SOURCE["revision"]
-            )
-            self.assertFalse(claim["compiler_executed_by_signer"])
-            self.assertFalse(claim["original_overall_workflow_success_claimed"])
-            self.assertNotIn("buildDefinition", claim)
-            self.assertNotEqual(tool.TOOL_SOURCE, tool.SLSA)
-            self.binding["policy_revision"] = "a" * 40
-            self.rebind()
-            with self.assertRaisesRegex(ValueError, "controller identity"):
+    def test_each_actual_binary_requires_own_readback(self):
+        for name in ["buildctl", "buildkit-runc"]:
+            path = self.artifact / name
+            original = path.read_bytes()
+            path.write_bytes(original + b"changed")
+            with self.assertRaisesRegex(ValueError, "payload differs"):
                 tool.check_payload(self.artifact)
+            path.write_bytes(original)
 
-    def test_retained_ci_diff_refuses_noncontroller_or_material_changes(self):
-        def result(command, **_options):
-            if command[1] == "merge-base":
-                return b""
-            if command[1] == "diff":
-                return ("M\t" + tool.WORKFLOW + "\n").encode()
-            return (HERE / command[2].split("/")[-1]).read_bytes()
+    def test_zero_findings_cannot_hide_missing_busybox_or_binary_stdlib(self):
+        path = self.artifact / "tool.syft.json"
+        original = path.read_bytes()
+        for missing in ["busybox-static", "buildkit-runc"]:
+            data = json.loads(original)
+            data["artifacts"] = [
+                row
+                for row in data["artifacts"]
+                if not (
+                    row["name"] == missing
+                    or any(
+                        location["path"].endswith("/" + missing)
+                        for location in row.get("locations", [])
+                    )
+                )
+            ]
+            path.write_bytes(tool.encoded(data))
+            with self.assertRaisesRegex(ValueError, "omitted"):
+                tool.check_inventory(self.artifact)
+        path.write_bytes(original)
 
+    def test_old_raw_and_old_compilers_are_refused_without_operations(self):
         with (
-            patch.dict(os.environ, {"RETAINED_SOURCE": json.dumps(tool.RETAINED_SOURCE)}),
-            patch.object(tool, "run", side_effect=result),
+            patch.dict(os.environ, {"RETAINED_SOURCE": "original-failed-material"}),
+            self.assertRaisesRegex(ValueError, "security NoGo"),
         ):
-            tool.check_retained_controller()
-            for change in [
-                b"M\tomnigent/server.py\n",
-                b"A\t" + tool.WORKFLOW.encode() + b"\n",
-                b"M\t.github/workflows/saas-buildkit-tool/source.lock.json\n",
-            ]:
-                with (
-                    patch.object(tool, "run", side_effect=[b"", change]),
-                    self.assertRaisesRegex(ValueError, "CI-only"),
-                ):
-                    tool.check_retained_controller()
-            with (
-                patch.object(
-                    tool,
-                    "run",
-                    side_effect=[b"", ("M\t" + tool.WORKFLOW + "\n").encode(), b"changed"],
-                ),
-                self.assertRaisesRegex(ValueError, "material differs"),
-            ):
-                tool.check_retained_controller()
+            tool.source_context()
+        binary = self.artifact / "buildctl"
+        data = binary.read_bytes().replace(b"go1.26.11", b"go1.26.03")
+        binary.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, "compiler"):
+            tool.component_inventory(self.artifact)
 
-    def test_retained_failed_overall_run_preserves_exact_original_job(self):
-        source = tool.RETAINED_SOURCE
-        workflow = {
-            "id": source["run_id"],
-            "path": tool.WORKFLOW,
-            "event": "workflow_dispatch",
-            "head_branch": "main",
-            "head_sha": source["revision"],
-            "run_attempt": 1,
-            "status": "completed",
-            "conclusion": "failure",
-        }
-        job = {
-            "id": source["job_id"],
-            "name": tool.BUILD_JOB,
-            "runner_group_name": "GitHub Actions",
-            "labels": ["ubuntu-24.04"],
-            "steps": [{"name": tool.BUILD_UPLOAD}],
-        }
-        with patch.dict(os.environ, {"RETAINED_SOURCE": json.dumps(source)}):
-            tool.producer_job(workflow, {"total_count": 1, "jobs": [job]}, False)
-            for field in ["id", "head_sha", "run_attempt", "conclusion"]:
-                bad = copy.deepcopy(workflow)
-                bad[field] = "changed"
-                with self.assertRaises(ValueError):
-                    tool.producer_job(bad, {"total_count": 1, "jobs": [job]}, False)
-            bad = copy.deepcopy(job)
-            bad["id"] += 1
-            with self.assertRaises(ValueError):
-                tool.producer_job(workflow, {"total_count": 1, "jobs": [bad]}, False)
+    def test_static_elf_rejects_shared_interpreter(self):
+        path = self.artifact / "buildctl"
+        data = bytearray(path.read_bytes())
+        struct.pack_into("<I", data, 64, 3)
+        path.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, "interpreter"):
+            tool.binary_info(path)
 
     def test_scan_adapter_creates_installer_directory_without_running_scanner(self):
         from saas.scripts import scan_oci_candidates
