@@ -33,6 +33,7 @@ class ArtifactContracts(unittest.TestCase):
                 "GITHUB_SHA": "a" * 40,
                 "GITHUB_RUN_ID": "123",
                 "GITHUB_RUN_ATTEMPT": "1",
+                "RETAINED_SOURCE": "",
             },
         )
         self.environment.start()
@@ -331,6 +332,106 @@ class ArtifactContracts(unittest.TestCase):
         self.rebind()
         with self.assertRaisesRegex(ValueError, "exactly SPDX-2.3"):
             tool.check_payload(self.artifact)
+
+    def test_retained_source_and_signer_are_separate_and_coordinates_exact(self):
+        original = copy.deepcopy(tool.RETAINED_SOURCE)
+        with patch.dict(os.environ, {"RETAINED_SOURCE": json.dumps(original)}):
+            self.assertEqual(tool.source_context(), original)
+            self.assertEqual(tool.source_context(signed=True)["revision"], "a" * 40)
+            self.assertEqual(tool.source_context(signed=True)["run_id"], 123)
+            for field in original:
+                wrong = copy.deepcopy(original)
+                wrong[field] = 2 if isinstance(wrong[field], int) else "changed"
+                with (
+                    patch.dict(os.environ, {"RETAINED_SOURCE": json.dumps(wrong)}),
+                    self.assertRaisesRegex(ValueError, "coordinates differ"),
+                ):
+                    tool.source_context()
+
+    def test_retained_payload_keeps_original_binding_and_custom_claim(self):
+        self.binding.update(
+            policy_revision=tool.RETAINED_SOURCE["revision"], run_id=tool.RETAINED_SOURCE["run_id"]
+        )
+        self.rebind()
+        with patch.dict(os.environ, {"RETAINED_SOURCE": json.dumps(tool.RETAINED_SOURCE)}):
+            tool.check_payload(self.artifact)
+            claim = tool.provenance(self.binding, {"revision": self.binding["policy_revision"]})
+            self.assertEqual(claim["attestation_controller"]["revision"], "a" * 40)
+            self.assertEqual(
+                claim["original_native_builder"]["revision"], tool.RETAINED_SOURCE["revision"]
+            )
+            self.assertFalse(claim["compiler_executed_by_signer"])
+            self.assertFalse(claim["original_overall_workflow_success_claimed"])
+            self.assertNotIn("buildDefinition", claim)
+            self.assertNotEqual(tool.TOOL_SOURCE, tool.SLSA)
+            self.binding["policy_revision"] = "a" * 40
+            self.rebind()
+            with self.assertRaisesRegex(ValueError, "controller identity"):
+                tool.check_payload(self.artifact)
+
+    def test_retained_ci_diff_refuses_noncontroller_or_material_changes(self):
+        def result(command, **_options):
+            if command[1] == "merge-base":
+                return b""
+            if command[1] == "diff":
+                return ("M\t" + tool.WORKFLOW + "\n").encode()
+            return (HERE / command[2].split("/")[-1]).read_bytes()
+
+        with (
+            patch.dict(os.environ, {"RETAINED_SOURCE": json.dumps(tool.RETAINED_SOURCE)}),
+            patch.object(tool, "run", side_effect=result),
+        ):
+            tool.check_retained_controller()
+            for change in [
+                b"M\tomnigent/server.py\n",
+                b"A\t" + tool.WORKFLOW.encode() + b"\n",
+                b"M\t.github/workflows/saas-buildkit-tool/source.lock.json\n",
+            ]:
+                with (
+                    patch.object(tool, "run", side_effect=[b"", change]),
+                    self.assertRaisesRegex(ValueError, "CI-only"),
+                ):
+                    tool.check_retained_controller()
+            with (
+                patch.object(
+                    tool,
+                    "run",
+                    side_effect=[b"", ("M\t" + tool.WORKFLOW + "\n").encode(), b"changed"],
+                ),
+                self.assertRaisesRegex(ValueError, "material differs"),
+            ):
+                tool.check_retained_controller()
+
+    def test_retained_failed_overall_run_preserves_exact_original_job(self):
+        source = tool.RETAINED_SOURCE
+        workflow = {
+            "id": source["run_id"],
+            "path": tool.WORKFLOW,
+            "event": "workflow_dispatch",
+            "head_branch": "main",
+            "head_sha": source["revision"],
+            "run_attempt": 1,
+            "status": "completed",
+            "conclusion": "failure",
+        }
+        job = {
+            "id": source["job_id"],
+            "name": tool.BUILD_JOB,
+            "runner_group_name": "GitHub Actions",
+            "labels": ["ubuntu-24.04"],
+            "steps": [{"name": tool.BUILD_UPLOAD}],
+        }
+        with patch.dict(os.environ, {"RETAINED_SOURCE": json.dumps(source)}):
+            tool.producer_job(workflow, {"total_count": 1, "jobs": [job]}, False)
+            for field in ["id", "head_sha", "run_attempt", "conclusion"]:
+                bad = copy.deepcopy(workflow)
+                bad[field] = "changed"
+                with self.assertRaises(ValueError):
+                    tool.producer_job(bad, {"total_count": 1, "jobs": [job]}, False)
+            bad = copy.deepcopy(job)
+            bad["id"] += 1
+            with self.assertRaises(ValueError):
+                tool.producer_job(workflow, {"total_count": 1, "jobs": [bad]}, False)
 
     def test_scan_adapter_creates_installer_directory_without_running_scanner(self):
         from saas.scripts import scan_oci_candidates
