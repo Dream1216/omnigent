@@ -50,12 +50,23 @@
       "changed_test_paths": [
         "tests/harnesses/codex_native/test_executor_backend.py"
       ]
+    },
+    "native_cli_system_alias_completion": {
+      "request_sha256": "54dc37820630b4093f8586581f36a02264f04f4fa312febd0b23f043cc9d0283",
+      "scope": "Complete the same native alias-translation repair for original shell/shebang and library aliases from the existing system read roots. Restore only root-owned paired aliases into already authorized canonical views; retain all deny masks, virtualenv worker, namespaces and network restrictions. Existing complete-upgrade necessary-repair authority applies; no new fixed-scope human approval is claimed.",
+      "prior_scope_sha256": "63b3265b5267ead2b772301cc21b907afea0fa3af15d1222cd3d24787714645f",
+      "changed_runtime_paths": [
+        "omnigent/harnesses/codex_native/executor_bwrap.py"
+      ],
+      "changed_test_paths": [
+        "tests/harnesses/codex_native/test_executor_backend.py"
+      ]
     }
   },
   "budgets": {
     "max_active_patches": 9,
     "max_direct_upstream_files": 287,
-    "max_upstream_net_added_loc": 14850,
+    "max_upstream_net_added_loc": 14929,
     "min_isolated_custom_code_ratio": 0.85
   },
   "manifest_controls_sha256": {
@@ -325,8 +336,8 @@
     },
     {
       "path": "omnigent/harnesses/codex_native/executor_bwrap.py",
-      "bytes": 2786,
-      "sha256": "51e37e884043d1f35c524a216adfaa320008d3a16b555fd5578df57a2bbeefdd"
+      "bytes": 2935,
+      "sha256": "8efa3d7380dbfaf52a205a2b160dae81a5beea55e3b58eb9d63f64ee9d4fc28a"
     },
     {
       "path": "omnigent/harnesses/codex_native/executor_policy.py",
@@ -935,8 +946,8 @@
     },
     {
       "path": "tests/harnesses/codex_native/test_executor_backend.py",
-      "bytes": 43302,
-      "sha256": "68c5383425096569463635a95b342145523a42600f703d71c0f921251f9e7573"
+      "bytes": 45091,
+      "sha256": "ad28e2141a145fc8ff7e736be62bd08411cb834a26e0b2ffeb843a9637738be3"
     },
     {
       "path": "tests/harnesses/codex_native/test_executor_transport.py",

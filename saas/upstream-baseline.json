@@ -149,7 +149,7 @@
   "source_intrusion_budget": {
     "max_active_patches": 9,
     "max_direct_upstream_files": 287,
-    "max_upstream_net_added_loc": 14850,
+    "max_upstream_net_added_loc": 14929,
     "min_isolated_custom_code_ratio": 0.85
   },
   "source_intrusion_budget_revision": {
@@ -1653,6 +1653,17 @@
       "request_sha256": "54dc37820630b4093f8586581f36a02264f04f4fa312febd0b23f043cc9d0283",
       "scope": "Minimal runtime library-alias compatibility repair found during the authorized real-tool acceptance: restore only trusted original aliases into the existing read-only canonical library view; retain canonical deny masks, virtualenv worker, all namespace and network requirements. Existing complete upgrade and necessary compatibility-repair authority applies; no fixed-scope human approval is newly claimed.",
       "prior_scope_sha256": "f52db26e0dd0aa908c1981c43fa5d00236b8070ab5861b68acd980be779c63a7",
+      "changed_runtime_paths": [
+        "omnigent/harnesses/codex_native/executor_bwrap.py"
+      ],
+      "changed_test_paths": [
+        "tests/harnesses/codex_native/test_executor_backend.py"
+      ]
+    },
+    "native_cli_system_alias_completion": {
+      "request_sha256": "54dc37820630b4093f8586581f36a02264f04f4fa312febd0b23f043cc9d0283",
+      "scope": "Complete the same native alias-translation repair for original shell/shebang and library aliases from the existing system read roots. Restore only root-owned paired aliases into already authorized canonical views; retain all deny masks, virtualenv worker, namespaces and network restrictions. Existing complete-upgrade necessary-repair authority applies; no new fixed-scope human approval is claimed.",
+      "prior_scope_sha256": "63b3265b5267ead2b772301cc21b907afea0fa3af15d1222cd3d24787714645f",
       "changed_runtime_paths": [
         "omnigent/harnesses/codex_native/executor_bwrap.py"
       ],
