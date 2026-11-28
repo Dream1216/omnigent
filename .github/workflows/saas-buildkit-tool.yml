@@ -1,0 +1,198 @@
+name: BuildKit tool candidate
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/saas-buildkit-tool.yml"
+      - ".github/workflows/saas-buildkit-tool/**"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/saas-buildkit-tool.yml"
+      - ".github/workflows/saas-buildkit-tool/**"
+  workflow_dispatch:
+    inputs:
+      policy_revision:
+        description: Exact protected main SHA of this reviewed tool controller
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: buildkit-tool-candidate
+  cancel-in-progress: false
+
+env:
+  POLICY_REVISION: ${{ inputs.policy_revision }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  static:
+    name: Tool controller static checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.12"
+      - name: Check fixed config and pure artifact contracts without a producer
+        run: |
+          python -B .github/workflows/saas-buildkit-tool/build_tool.py static
+          python -B -m unittest discover -s .github/workflows/saas-buildkit-tool -p test_build_tool.py -v
+
+  build:
+    name: Build tool only
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'Dream1216/omnigent' && github.ref == 'refs/heads/main' && inputs.policy_revision == github.sha
+    needs: static
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        with:
+          go-version: "1.26.5"
+          check-latest: false
+          cache: false
+      - uses: ./saas/actions/setup-pinned-crane
+      - name: Test and build exactly the fixed tool
+        run: python -B .github/workflows/saas-buildkit-tool/build_tool.py build --directory "$RUNNER_TEMP/tool-build"
+      - name: Upload raw tool
+        id: upload
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: buildkit-tool-raw
+          path: ${{ runner.temp }}/tool-build/artifact/
+          if-no-files-found: error
+          retention-days: 14
+
+  sign:
+    name: Sign tool only
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'Dream1216/omnigent' && github.ref == 'refs/heads/main' && inputs.policy_revision == github.sha
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: production-image
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.12"
+      - name: Authenticate original raw producer and OCI without executing tool code
+        id: prepare
+        env:
+          RAW_ID: ${{ needs.build.outputs.artifact_id }}
+          RAW_DIGEST: ${{ needs.build.outputs.artifact_digest }}
+        run: python -B .github/workflows/saas-buildkit-tool/build_tool.py prepare-sign --directory "$RUNNER_TEMP/tool-sign" --raw-id "$RAW_ID" --raw-digest "$RAW_DIGEST"
+      - name: Sign exact tool binary, layout archive and binding
+        id: files
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: |
+            ${{ runner.temp }}/tool-sign/artifact/buildkitd
+            ${{ runner.temp }}/tool-sign/artifact/tool.oci.tar
+            ${{ runner.temp }}/tool-sign/artifact/binding.json
+          predicate-type: https://slsa.dev/provenance/v1
+          predicate-path: ${{ runner.temp }}/tool-sign/artifact/provenance.json
+          push-to-registry: false
+      - name: Sign explicit tool OCI subject
+        id: oci
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: registry.invalid/buildkit-tool
+          subject-digest: ${{ steps.prepare.outputs.oci_digest }}
+          predicate-type: https://slsa.dev/provenance/v1
+          predicate-path: ${{ runner.temp }}/tool-sign/artifact/provenance.json
+          push-to-registry: false
+      - name: Sign complete tool SPDX for the same OCI subject
+        id: spdx
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: registry.invalid/buildkit-tool
+          subject-digest: ${{ steps.prepare.outputs.oci_digest }}
+          sbom-path: ${{ runner.temp }}/tool-sign/artifact/tool.spdx.json
+          push-to-registry: false
+      - name: Preserve original signature bundles
+        env:
+          FILES_BUNDLE: ${{ steps.files.outputs.bundle-path }}
+          OCI_BUNDLE: ${{ steps.oci.outputs.bundle-path }}
+          SPDX_BUNDLE: ${{ steps.spdx.outputs.bundle-path }}
+        run: |
+          mkdir "$RUNNER_TEMP/tool-sign/artifact/bundles"
+          cp -- "$FILES_BUNDLE" "$RUNNER_TEMP/tool-sign/artifact/bundles/files.json"
+          cp -- "$OCI_BUNDLE" "$RUNNER_TEMP/tool-sign/artifact/bundles/oci.json"
+          cp -- "$SPDX_BUNDLE" "$RUNNER_TEMP/tool-sign/artifact/bundles/spdx.json"
+      - name: Upload signed tool
+        id: upload
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: buildkit-tool-signed
+          path: ${{ runner.temp }}/tool-sign/artifact/
+          if-no-files-found: error
+          retention-days: 14
+
+  verify:
+    name: Independently read and scan tool
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'Dream1216/omnigent' && github.ref == 'refs/heads/main' && inputs.policy_revision == github.sha
+    needs: [build, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.12"
+      - name: Verify original native identities, all signed bytes and one complete fresh-DB scan
+        env:
+          RAW_ID: ${{ needs.build.outputs.artifact_id }}
+          RAW_DIGEST: ${{ needs.build.outputs.artifact_digest }}
+          SIGNED_ID: ${{ needs.sign.outputs.artifact_id }}
+          SIGNED_DIGEST: ${{ needs.sign.outputs.artifact_digest }}
+        run: python -B .github/workflows/saas-buildkit-tool/build_tool.py verify --directory "$RUNNER_TEMP/tool-verify" --raw-id "$RAW_ID" --raw-digest "$RAW_DIGEST" --signed-id "$SIGNED_ID" --signed-digest "$SIGNED_DIGEST"
+      - name: Preserve independent pass or failure evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: buildkit-tool-independent-readback
+          path: |
+            ${{ runner.temp }}/tool-verify/evidence/
+            ${{ runner.temp }}/tool-verify/raw/*.PUBLIC.json
+            ${{ runner.temp }}/tool-verify/signed/*.PUBLIC.json
+          if-no-files-found: warn
+          retention-days: 14
