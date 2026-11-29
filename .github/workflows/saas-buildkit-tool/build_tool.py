@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -27,24 +28,15 @@ BUILD_JOB, SIGN_JOB = "Build tool only", "Sign tool only"
 BUILD_UPLOAD, SIGN_UPLOAD = "Upload raw tool", "Upload signed tool"
 RAW_NAME, SIGNED_NAME = "buildkit-tool-raw", "buildkit-tool-signed"
 SLSA, SPDX = "https://slsa.dev/provenance/v1", "https://spdx.dev/Document/v2.3"
-TOOL_SOURCE = "https://github.com/Dream1216/omnigent/tool-retained-source/v1"
-RETAINED_SOURCE = {
-    "revision": "970dc6eb62c31bae77dcd6cfa926a39401a82b0c",
-    "run_id": 46183244153,
-    "attempt": 1,
-    "job_id": 141097496938,
-    "artifact_id": 15278372836,
-    "artifact_sha256": "53705b1ef75b6aec6ccd6281f2f0c0b039102602470b2cace0bd7df7bddec25b",
-    "artifact_bytes": 203886874,
-}
-RETAINED_CI_PATHS = {
-    WORKFLOW,
-    WORKFLOW.removesuffix(".yml") + "/build_tool.py",
-    WORKFLOW.removesuffix(".yml") + "/test_build_tool.py",
-}
+TOOL_SOURCE = "https://github.com/Dream1216/omnigent/tool-static-source/v1"
+# Historical retained source was scanned and rejected. New material requires a new producer.
+TOOLS = ("buildkitd", "buildctl", "buildkit-runc")
 PAYLOAD = {
-    "buildkitd",
+    *TOOLS,
     "tool.oci.tar",
+    "tool.syft.json",
+    "components.json",
+    "carrier-source.json",
     "tool.spdx.json",
     "base-index.json",
     "tool-manifest.json",
@@ -134,7 +126,10 @@ def tool_config(base, diff_id, revision):
     if config.get("history") is None:
         config["history"] = []
     config["history"].append(
-        {"created": "2026-05-13T11:39:32Z", "created_by": "COPY patched buildkitd"}
+        {
+            "created": datetime.fromtimestamp(LOCK["source_epoch"], UTC).isoformat(),
+            "created_by": "COPY exact static buildkitd buildctl buildkit-runc",
+        }
     )
     if config["config"].get("Labels") is None:
         config["config"]["Labels"] = {}
@@ -163,22 +158,24 @@ def assemble(layout, anchor_path, binary, output, revision):
     require(config["os"] == "linux" and config["architecture"] == "amd64", "wrong base platform")
     for layer in base["layers"]:
         blob(layout, layer)
-    content = binary.read_bytes()
-    require(
-        content[:6] == b"\x7fELF\x02\x01" and content[18:20] == b"\x3e\x00",
-        "tool is not Linux amd64 ELF",
-    )
+    carrier_contents(layout, base, base_descriptor(anchor, anchor_path.stat().st_size))
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as archive:
-        entry = tarfile.TarInfo("usr/bin/buildkitd")
-        entry.size, entry.mode, entry.uid, entry.gid, entry.mtime = (
-            len(content),
-            0o755,
-            0,
-            0,
-            LOCK["source_epoch"],
-        )
-        archive.addfile(entry, io.BytesIO(content))
+        for name in TOOLS:
+            content = binary.with_name(name).read_bytes()
+            require(
+                content[:6] == b"\x7fELF\x02\x01" and content[18:20] == b"\x3e\x00",
+                "tool is not Linux amd64 ELF",
+            )
+            entry = tarfile.TarInfo("usr/bin/" + name)
+            entry.size, entry.mode, entry.uid, entry.gid, entry.mtime = (
+                len(content),
+                0o755,
+                0,
+                0,
+                LOCK["source_epoch"],
+            )
+            archive.addfile(entry, io.BytesIO(content))
     uncompressed = buffer.getvalue()
     layer_type = (
         "application/vnd.oci.image.layer.v1.tar+gzip"
@@ -210,7 +207,8 @@ def safe_extract_tar(archive, destination):
         bundle.extractall(destination, filter="data")
 
 
-def apply_source_patch(source):
+def apply_source_patch(source, patch=None):
+    patch = patch or HERE / "single-id-devpts.patch"
     run(
         [
             "git",
@@ -219,12 +217,267 @@ def apply_source_patch(source):
             "apply",
             "--unidiff-zero",
             "--check",
-            str(HERE / "single-id-devpts.patch"),
+            str(patch),
         ]
     )
-    run(
-        ["git", "-C", str(source), "apply", "--unidiff-zero", str(HERE / "single-id-devpts.patch")]
+    run(["git", "-C", str(source), "apply", "--unidiff-zero", str(patch)])
+
+
+def source_tree(source, stage):
+    files, links = [], []
+    for file in sorted(source.rglob("*"), key=lambda path: path.relative_to(source).as_posix()):
+        name = file.relative_to(source).as_posix()
+        if file.is_symlink():
+            links.append({"path": name, "link": os.readlink(file), "mode": 0o777})
+        elif file.is_file():
+            files.append({"path": name, "bytes": file.stat().st_size, "sha256": digest(file)})
+        else:
+            require(file.is_dir(), "source contains a special object")
+    tree = LOCK["source_tree"]
+    require(
+        links == tree["symlinks"]
+        and len(files) == tree[stage + "_regular_files"]
+        and hashlib.sha256(encoded(files)).hexdigest()
+        == tree[stage + "_content_canonical_sha256"],
+        "full original/patched source tree differs",
     )
+
+
+def binary_info(path):
+    data = path.read_bytes()
+    require(
+        len(data) >= 64
+        and data[:6] == b"\x7fELF\x02\x01"
+        and struct.unpack_from("<H", data, 18)[0] == 62,
+        "not Linux amd64 ELF64",
+    )
+    offset = struct.unpack_from("<Q", data, 32)[0]
+    size, count = struct.unpack_from("<HH", data, 54)
+    require(
+        size == 56 and 0 < count <= 256 and offset + size * count <= len(data),
+        "invalid ELF program headers",
+    )
+    needed = []
+    for index in range(count):
+        kind, _flags, file_offset, _vaddr, _paddr, length, _memory, _align = struct.unpack_from(
+            "<IIQQQQQQ", data, offset + size * index
+        )
+        require(kind != 3, "dynamic ELF interpreter is forbidden")
+        if kind == 2:
+            require(
+                length % 16 == 0 and file_offset + length <= len(data), "invalid ELF dynamic table"
+            )
+            needed += [
+                value
+                for tag, value in struct.iter_unpack(
+                    "<QQ", data[file_offset : file_offset + length]
+                )
+                if tag == 1
+            ]
+    require(not needed, "ELF shared dependencies are forbidden")
+    at = data.find(b"\xff Go buildinf:")
+    require(
+        at >= 0 and at + 32 <= len(data) and data[at + 14] == 8 and data[at + 15] == 2,
+        "modern little-endian inline Go buildinfo required",
+    )
+    at += 32
+
+    def text():
+        nonlocal at
+        length, shift = 0, 0
+        while True:
+            require(at < len(data) and shift < 64, "invalid Go buildinfo length")
+            byte = data[at]
+            at += 1
+            length |= (byte & 127) << shift
+            shift += 7
+            if byte < 128:
+                break
+        require(length <= 8 * 1024**2 and at + length <= len(data), "unbounded Go buildinfo")
+        value = data[at : at + length]
+        at += length
+        return value
+
+    version, module = text().decode(), text()
+    require(len(module) > 32, "missing Go module record")
+    return {
+        "sha256": digest(path),
+        "bytes": len(data),
+        "static_linux_amd64": True,
+        "go_version": version,
+        "module_info": module[16:-16].decode(),
+    }
+
+
+def component_inventory(directory):
+    values = {name: binary_info(directory / name) for name in TOOLS}
+    for name in ("buildkitd", "buildctl"):
+        row = values[name]
+        require(row["go_version"] == "go" + LOCK["go_version"], "unsafe/different compiler")
+        require(
+            "path\tgithub.com/moby/buildkit/cmd/" + name + "\n" in row["module_info"],
+            "compiled command differs",
+        )
+        require("build\tCGO_ENABLED=0\n" in row["module_info"], "tool is not CGO-disabled")
+    require(
+        "dep\tgithub.com/moby/go-archive\tv0.3.0\t" in values["buildkitd"]["module_info"],
+        "fixed archive dependency is missing",
+    )
+    runc = values["buildkit-runc"]
+    fixed = LOCK["runc"]
+    require(
+        runc["sha256"] == fixed["sha256"]
+        and runc["bytes"] == fixed["bytes"]
+        and runc["go_version"] == fixed["go_version"]
+        and "mod\tgithub.com/opencontainers/runc\t" + fixed["module_version"] + "\t"
+        in runc["module_info"]
+        and "vcs.revision=" + fixed["source_revision"] in runc["module_info"]
+        and hashlib.sha256(runc["module_info"].encode()).hexdigest()
+        == fixed["module_info_sha256"],
+        "official runc source/compiler/bytes differ",
+    )
+    return values
+
+
+def carrier_source():
+    envelopes = {}
+    for name, expected in LOCK["carrier"]["upstream_envelopes_sha256"].items():
+        require(digest(HERE / name) == expected, "upstream carrier envelope changed")
+        envelope = json.loads((HERE / name).read_bytes())
+        import base64
+
+        statement = json.loads(base64.b64decode(envelope["payload"], validate=True))
+        require(
+            statement["subject"]
+            == [
+                {
+                    "name": "cgr.dev/chainguard/busybox-static",
+                    "digest": {"sha256": LOCK["carrier"]["amd64_manifest_digest"][7:]},
+                }
+            ],
+            "carrier upstream subject differs",
+        )
+        envelopes[name] = envelope
+    return {
+        "base_image": LOCK["base_image"],
+        "carrier_lock": LOCK["carrier"],
+        "upstream_original_envelopes": envelopes,
+        "upstream_signatures_crypto_verified": False,
+        "official_registry_digest_and_our_material_attestation_bound": True,
+    }
+
+
+def carrier_contents(layout, parent, parent_descriptor):
+    require(
+        parent_descriptor["digest"] == LOCK["carrier"]["amd64_manifest_digest"],
+        "carrier platform digest differs",
+    )
+    selected = {}
+    for descriptor in parent["layers"]:
+        path = blob(layout, descriptor)
+        with tarfile.open(path, "r:gz") as archive:
+            for entry in archive:
+                name = entry.name.removeprefix("./")
+                if name in {"usr/bin/busybox", LOCK["carrier"]["apk_db_path"]}:
+                    require(
+                        entry.isfile() and entry.size < 4 * 1024**2,
+                        "carrier object is not regular/bounded",
+                    )
+                    selected[name] = archive.extractfile(entry).read()
+    require(
+        set(selected) == {"usr/bin/busybox", LOCK["carrier"]["apk_db_path"]},
+        "carrier APK/binary identity absent",
+    )
+    require(
+        hashlib.sha256(selected["usr/bin/busybox"]).hexdigest()
+        == LOCK["carrier"]["busybox"]["sha256"],
+        "carrier BusyBox bytes differ",
+    )
+    require(
+        hashlib.sha256(selected[LOCK["carrier"]["apk_db_path"]]).hexdigest()
+        == LOCK["carrier"]["apk_db_sha256"],
+        "carrier APK database differs",
+    )
+
+
+def add_supplier_static_components(document):
+    for name, version, reference in [
+        ("libseccomp", "2.6.1", "pkg:generic/libseccomp@2.6.1"),
+        ("libpathrs", "0.2.6", "pkg:cargo/pathrs@0.2.6"),
+    ]:
+        identifier = "SPDXRef-SupplierStatic-" + name
+        source = next(
+            row
+            for row in LOCK["runc"]["native_static_libraries"]
+            if row["name"].startswith(name + "-")
+        )
+        document["packages"].append(
+            {
+                "SPDXID": identifier,
+                "name": name,
+                "versionInfo": version,
+                "downloadLocation": source["browser_download_url"],
+                "filesAnalyzed": False,
+                "checksums": [{"algorithm": "SHA256", "checksumValue": source["digest"][7:]}],
+                "sourceInfo": "Official runc static linkage; checksum is source archive. "
+                + LOCK["runc"]["source_url"],
+                "externalRefs": [
+                    {
+                        "referenceCategory": "PACKAGE-MANAGER",
+                        "referenceType": "purl",
+                        "referenceLocator": reference,
+                    }
+                ],
+            }
+        )
+    return document
+
+
+def check_inventory(directory):
+    syft = json.loads((directory / "tool.syft.json").read_bytes())
+    spdx = json.loads((directory / "tool.spdx.json").read_bytes())
+    require(spdx.get("spdxVersion") == "SPDX-2.3", "complete SPDX-2.3 required")
+    for name, version in LOCK["carrier"]["packages"].items():
+        require(
+            any(
+                row["name"] == name and row["version"] == version and row["type"] == "apk"
+                for row in syft["artifacts"]
+            ),
+            "actual final-image SBOM omitted carrier package: " + name,
+        )
+        require(
+            any(
+                row.get("name") == name and row.get("versionInfo") == version
+                for row in spdx["packages"]
+            ),
+            "SPDX omitted carrier package: " + name,
+        )
+    for name, version in [("libseccomp", "2.6.1"), ("libpathrs", "0.2.6")]:
+        require(
+            any(
+                row.get("name") == name
+                and row.get("versionInfo") == version
+                and row.get("SPDXID") == "SPDXRef-SupplierStatic-" + name
+                for row in spdx["packages"]
+            ),
+            "SPDX omitted supplier static library: " + name,
+        )
+    for name in TOOLS:
+        expected = (
+            LOCK["runc"]["go_version"] if name == "buildkit-runc" else "go" + LOCK["go_version"]
+        )
+        require(
+            any(
+                row["name"] == "stdlib"
+                and row["version"].removeprefix("go") == expected.removeprefix("go")
+                and any(
+                    location.get("path", location.get("accessPath", "")) == "/usr/bin/" + name
+                    for location in row.get("locations", [])
+                )
+                for row in syft["artifacts"]
+            ),
+            "SBOM omitted binary Go stdlib: " + name,
+        )
 
 
 def build(directory):
@@ -249,14 +502,16 @@ def build(directory):
     safe_extract_tar(source_tar, source_root)
     roots = list(source_root.iterdir())
     require(
-        len(roots) == 1 and roots[0].name == "moby-buildkit-dd2170e", "source archive root differs"
+        len(roots) == 1 and roots[0].name == LOCK["source_root"], "source archive root differs"
     )
     source = roots[0]
+    source_tree(source, "pre")
     for name, expected in LOCK["source_files"].items():
         require(digest(source / name) == expected, "original source differs: " + name)
     apply_source_patch(source)
     for name, expected in LOCK["patched_files"].items():
         require(digest(source / name) == expected, "patched source differs: " + name)
+    source_tree(source, "post")
     environment = dict(
         os.environ, GOTOOLCHAIN="local", GOPROXY="off", GOSUMDB="off", CGO_ENABLED="0"
     )
@@ -279,28 +534,37 @@ def build(directory):
         + "+patch."
         + LOCK["patch_sha256"]
     )
-    run(
-        [
-            "go",
-            "build",
-            "-mod=vendor",
-            "-trimpath",
-            "-buildvcs=false",
-            "-tags",
-            "osusergo netgo static_build seccomp",
-            "-ldflags",
-            flags,
-            "-o",
-            str(artifact / "buildkitd"),
-            "./cmd/buildkitd",
-        ],
-        cwd=source,
-        env=environment,
+    for name in ("buildkitd", "buildctl"):
+        run(
+            [
+                "go",
+                "build",
+                "-mod=vendor",
+                "-trimpath",
+                "-buildvcs=false",
+                "-tags",
+                "osusergo netgo static_build seccomp",
+                "-ldflags",
+                flags,
+                "-o",
+                str(artifact / name),
+                "./cmd/" + name,
+            ],
+            cwd=source,
+            env=environment,
+        )
+        version = run([str(artifact / name), "--version"]).decode()
+        require(
+            LOCK["version"] in version and LOCK["commit"] in version,
+            "modified tool identity differs",
+        )
+    material = LOCK["runc"]
+    download(
+        material["source_url"], artifact / "buildkit-runc", material["bytes"], material["sha256"]
     )
-    version = run([str(artifact / "buildkitd"), "--version"]).decode()
-    require(
-        LOCK["version"] in version and LOCK["commit"] in version, "modified tool identity differs"
-    )
+    components = component_inventory(artifact)
+    save(artifact / "components.json", components)
+    save(artifact / "carrier-source.json", carrier_source())
     anchor = run(["crane", "manifest", LOCK["base_image"]])
     expected = LOCK["base_image"].split("@sha256:")[1]
     if hashlib.sha256(anchor).hexdigest() != expected and anchor.endswith(b"\n"):
@@ -357,12 +621,17 @@ def build(directory):
             "oci-archive:" + str(artifact / "tool.oci.tar"),
             "-o",
             "spdx-json=" + str(artifact / "tool.spdx.json"),
+            "-o",
+            "syft-json=" + str(artifact / "tool.syft.json"),
         ]
     )
+    document = json.loads((artifact / "tool.spdx.json").read_bytes())
+    (artifact / "tool.spdx.json").write_bytes(encoded(add_supplier_static_components(document)))
+    check_inventory(artifact)
     save(
         artifact / "binding.json",
         {
-            "schema": 1,
+            "schema": 2,
             "policy_revision": revision,
             "repository": os.environ["GITHUB_REPOSITORY"],
             "run_id": int(os.environ["GITHUB_RUN_ID"]),
@@ -387,15 +656,8 @@ def build(directory):
 
 
 def source_context(signed=False):
-    selected = os.environ.get("RETAINED_SOURCE", "")
-    if selected and not signed:
-        supplied = json.loads(selected)
-        require(supplied == RETAINED_SOURCE, "retained source coordinates differ")
-        require(
-            all(type(supplied[k]) is type(v) for k, v in RETAINED_SOURCE.items()),
-            "retained source coordinate types differ",
-        )
-        return supplied
+    del signed
+    require(not os.environ.get("RETAINED_SOURCE", ""), "old retained raw is security NoGo")
     return {
         "revision": os.environ["GITHUB_SHA"],
         "run_id": int(os.environ["GITHUB_RUN_ID"]),
@@ -404,42 +666,13 @@ def source_context(signed=False):
 
 
 def check_retained_controller():
-    if not os.environ.get("RETAINED_SOURCE", ""):
-        return
-    source = source_context()
-    run(["git", "merge-base", "--is-ancestor", source["revision"], os.environ["GITHUB_SHA"]])
-    changed = (
-        run(
-            [
-                "git",
-                "diff",
-                "--no-renames",
-                "--name-status",
-                source["revision"],
-                os.environ["GITHUB_SHA"],
-                "--",
-            ]
-        )
-        .decode()
-        .splitlines()
-    )
-    require(
-        bool(changed)
-        and all(row.startswith("M\t") and row[2:] in RETAINED_CI_PATHS for row in changed),
-        "retained signer contains changes outside explicit CI-only paths",
-    )
-    for name in ["source.lock.json", "single-id-devpts.patch"]:
-        path = WORKFLOW.removesuffix(".yml") + "/" + name
-        require(
-            run(["git", "show", source["revision"] + ":" + path]) == (HERE / name).read_bytes(),
-            "retained source material differs",
-        )
+    source_context()
 
 
 def check_payload(directory):
     binding = json.loads((directory / "binding.json").read_bytes())
     require(
-        binding["schema"] == 1 and binding["lock_sha256"] == digest(HERE / "source.lock.json"),
+        binding["schema"] == 2 and binding["lock_sha256"] == digest(HERE / "source.lock.json"),
         "tool lock binding differs",
     )
     require(
@@ -477,6 +710,15 @@ def check_payload(directory):
         json.loads((directory / "tool.spdx.json").read_bytes()).get("spdxVersion") == "SPDX-2.3",
         "tool SBOM must be exactly SPDX-2.3 for the pinned signing action",
     )
+    require(
+        json.loads((directory / "components.json").read_bytes()) == component_inventory(directory),
+        "independent ELF/Go material readback differs",
+    )
+    require(
+        json.loads((directory / "carrier-source.json").read_bytes()) == carrier_source(),
+        "carrier source evidence differs",
+    )
+    check_inventory(directory)
     return binding
 
 
@@ -572,21 +814,23 @@ def check_oci(directory):
     require(len(content) <= 256 * 1024**2, "tool overlay expands beyond bound")
     with tarfile.open(fileobj=io.BytesIO(content)) as archive:
         entries = archive.getmembers()
-        require(len(entries) == 1, "tool overlay contains extra objects")
-        entry = entries[0]
         require(
-            entry.name == "usr/bin/buildkitd"
-            and entry.isfile()
-            and not entry.pax_headers
-            and entry.mode == 0o755
-            and entry.uid == entry.gid == 0
-            and entry.mtime == LOCK["source_epoch"],
-            "tool overlay changes path/type/protections",
+            [entry.name for entry in entries] == ["usr/bin/" + name for name in TOOLS],
+            "tool overlay contains extra objects or lacks one of three tools",
         )
-        require(
-            archive.extractfile(entry).read() == (directory / "buildkitd").read_bytes(),
-            "OCI binary differs from signed binary",
-        )
+        for name, entry in zip(TOOLS, entries, strict=True):
+            require(
+                entry.isfile()
+                and not entry.pax_headers
+                and entry.mode == 0o755
+                and entry.uid == entry.gid == 0
+                and entry.mtime == LOCK["source_epoch"],
+                "tool overlay changes path/type/protections",
+            )
+            require(
+                archive.extractfile(entry).read() == (directory / name).read_bytes(),
+                "OCI binary differs from signed material binding: " + name,
+            )
     diff_id = "sha256:" + hashlib.sha256(content).hexdigest()
     expected = tool_config(parent_config, diff_id, binding["policy_revision"])
     require(
@@ -607,8 +851,7 @@ def check_oci(directory):
         {x.name for x in (root / "blobs/sha256").iterdir()} == allowed,
         "unreferenced or missing OCI blobs",
     )
-    for row in parent["layers"]:
-        blob(root, row)
+    carrier_contents(root, parent, parent_descriptor)
     return binding, manifest
 
 
@@ -631,14 +874,6 @@ def producer_job(workflow_run, jobs, signed):
         and "self-hosted" not in job.get("labels", []),
         "producer workflow/hosted-runner differs",
     )
-    if not signed and os.environ.get("RETAINED_SOURCE", ""):
-        require(
-            workflow_run["id"] == context["run_id"]
-            and workflow_run["status"] == "completed"
-            and workflow_run["conclusion"] == "failure"
-            and job["id"] == context["job_id"],
-            "retained original failed workflow or successful build job identity differs",
-        )
     uploads = [row for row in job["steps"] if row["name"] == upload_name]
     require(len(uploads) == 1, "original upload step is ambiguous")
     return job, uploads[0]
@@ -704,13 +939,6 @@ def receive(directory, artifact_id, expected_digest, signed):
         and 0 < metadata["size_in_bytes"] <= 1024**3,
         "artifact differs from original native upload",
     )
-    if not signed and os.environ.get("RETAINED_SOURCE", ""):
-        require(
-            artifact_id == context["artifact_id"]
-            and expected_digest == "sha256:" + context["artifact_sha256"]
-            and metadata["size_in_bytes"] == context["artifact_bytes"],
-            "retained original ZIP coordinate/bytes differ",
-        )
     archive = directory / "original.zip"
     download_artifact_bytes(
         artifact_id,
@@ -776,9 +1004,6 @@ def receive(directory, artifact_id, expected_digest, signed):
         "artifact_sha256": metadata["digest"],
         "artifact_bytes": metadata["size_in_bytes"],
     }
-    if not signed and os.environ.get("RETAINED_SOURCE", ""):
-        identity["original_workflow_status"] = workflow_run["status"]
-        identity["original_workflow_conclusion"] = workflow_run["conclusion"]
     save(directory / "NATIVE-IDENTITY.PUBLIC.json", identity)
     check_oci(extracted)
     return extracted, identity
@@ -787,7 +1012,7 @@ def receive(directory, artifact_id, expected_digest, signed):
 def provenance(binding, identity):
     """Custom source claim; never label the signer as the original compiler."""
     return {
-        "schema": "tool-retained-source/v1",
+        "schema": "tool-static-source/v1",
         "material_lock": LOCK,
         "signed_payload_binding": binding,
         "original_native_builder": identity,
@@ -851,13 +1076,14 @@ def verify_statement(path, bundle, predicate_type, expected_predicate, names, ou
 def scan(artifact, output, binding):
     from saas.scripts.scan_oci_candidates import install_grype, parse_database_status, scan_report
 
-    scanner_directory = output / "scanner"
+    scanner_directory = output.parent / "scan-work" / "scanner"
+    scanner_directory.parent.mkdir(exist_ok=False)
     scanner_directory.mkdir(exist_ok=False)
     scanner = install_grype(scanner_directory)
     config = output / "grype.yaml"
     config.write_text(
         "ignore: []\nvex-documents: []\ndb:\n  cache-dir: "
-        + str(output / "grype-db")
+        + str(scanner_directory.parent / "grype-db")
         + "\n  auto-update: true\n  validate-age: true\n  max-allowed-built-age: 24h\n"
     )
     run([str(scanner), "-c", str(config), "db", "update"])
@@ -970,6 +1196,9 @@ def verify(directory, raw_id, raw_digest, signed_id, signed_digest):
             "tool_candidate_only": True,
             "oci_digest": binding["oci_digest"],
             "binary_sha256": digest(signed / "buildkitd"),
+            "component_sha256": {name: digest(signed / name) for name in TOOLS},
+            "carrier_busybox_sha256": LOCK["carrier"]["busybox"]["sha256"],
+            "complete_execution_image": True,
             "raw_native_identity": raw_identity,
             "signer_native_identity": signed_identity,
             "source_predicate_type": TOOL_SOURCE,
@@ -981,25 +1210,35 @@ def verify(directory, raw_id, raw_digest, signed_id, signed_digest):
 
 
 def static():
-    if os.environ.get("RETAINED_SOURCE", ""):
-        source_context()
+    source_context()
     require(
-        LOCK["schema"] == 1
-        and LOCK["external_component_scope"] == {"files": 2, "net_added_lines": 185},
-        "tool scope differs",
+        LOCK["schema"] == 2
+        and LOCK["external_component_scope"]["devpts_files"] == 2
+        and LOCK["external_component_scope"]["devpts_net_added_lines"] == 185,
+        "tool devpts scope differs",
     )
     require(digest(HERE / "single-id-devpts.patch") == LOCK["patch_sha256"], "fixed patch differs")
     require(
-        LOCK["version"] == "v0.30.0+singleid-devpts." + LOCK["patch_sha256"][:12],
+        LOCK["version"] == "v0.35.1+singleid-vendor." + LOCK["patch_sha256"][:12],
         "tool masquerades as official tag",
     )
     require(
-        LOCK["base_image"].endswith(
-            "@sha256:d76eb1caecac5733ef7553c1e90a1b21f1bb218cd1142d3553de0747b4a14ba9"
-        ),
-        "base image differs",
+        LOCK["base_image"] == "cgr.dev/chainguard/busybox-static@sha256:"
+        "6aa4ecdae43ad90eb1f9908aa6d1c76004fa37b67226b26f55b40c89169e60b1",
+        "fixed maintained carrier differs",
     )
-    print("fixed tool lock/patch/static scope PASS; no producer or target operation")
+    carrier_source()
+    official = json.loads((HERE / "go-release.json").read_bytes())
+    require(
+        digest(HERE / "go-release.json") == LOCK["go_official"]["raw_json_sha256"]
+        and official["version"] == "go" + LOCK["go_version"]
+        and official["stable"] is True
+        and len(official["files"]) == 1
+        and official["files"][0]["sha256"] == LOCK["go_official"]["sha256"]
+        and official["files"][0]["size"] == LOCK["go_official"]["bytes"],
+        "official supported Go JSON/archive binding differs",
+    )
+    print("fixed source/vendor/static carrier PASS; no build/scan/target operation")
 
 
 def main():
@@ -1026,17 +1265,7 @@ def main():
         "operation exists: preserve and read original evidence, never replay",
     )
     check_retained_controller()
-    if os.environ.get("RETAINED_SOURCE", ""):
-        retained = source_context()
-        require(
-            args.raw_id in {None, "", retained["artifact_id"]}
-            and args.raw_digest
-            in {None, "", retained["artifact_sha256"], "sha256:" + retained["artifact_sha256"]},
-            "raw flags differ from explicit retained source",
-        )
-        args.raw_id, args.raw_digest = retained["artifact_id"], retained["artifact_sha256"]
     if args.action == "build":
-        require(not os.environ.get("RETAINED_SOURCE", ""), "retained dispatch must not rebuild")
         build(args.directory)
     elif args.action == "prepare-sign":
         prepare_sign(args.directory, args.raw_id, args.raw_digest)
