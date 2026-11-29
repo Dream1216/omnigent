@@ -2068,10 +2068,10 @@ new file mode 100644
 +    os.execv(path, argv)
 diff --git a/omnigent/harnesses/codex_native/executor_policy.py b/omnigent/harnesses/codex_native/executor_policy.py
 new file mode 100644
-index 000000000..14659c31e
+index 000000000..b7a2d9a2f
 --- /dev/null
 +++ b/omnigent/harnesses/codex_native/executor_policy.py
-@@ -0,0 +1,313 @@
+@@ -0,0 +1,314 @@
 +"""Server-owned policy preparation for the fixed 0.142 execution protocol."""
 +
 +from __future__ import annotations
@@ -2277,7 +2277,8 @@ index 000000000..14659c31e
 +            raw_entries = fs.get("entries")
 +            if not isinstance(raw_entries, list):
 +                raise ValueError("Client filesystem entries are missing")
-+            client_entries = {Path("/"): 0}
++            # Unmatched paths are already denied by _access; only merge explicit rules.
++            client_entries = {}
 +            for entry in raw_entries:
 +                if not isinstance(entry, dict) or entry.get("access") not in _ACCESS:
 +                    raise ValueError("Invalid client filesystem entry")
