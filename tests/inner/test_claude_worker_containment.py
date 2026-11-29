@@ -814,9 +814,15 @@ def cli_model_server(
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append({"path": self.path, "headers": dict(self.headers), "body": body})
-            nested_terminal = not body.get("tools") and "TERMINAL_NESTED_PROBE" in json.dumps(
-                body["messages"]
+            first_user_content = next(
+                (m["content"] for m in body["messages"] if m["role"] == "user"), ""
             )
+            user_texts = (
+                [first_user_content]
+                if isinstance(first_user_content, str)
+                else [b["text"] for b in first_user_content if b.get("type") == "text"]
+            )
+            nested_terminal = "TERMINAL_NESTED_PROBE" in user_texts
             if replies and not nested_terminal:
                 next_reply = replies.pop(0)
                 blocks = next_reply() if callable(next_reply) else next_reply

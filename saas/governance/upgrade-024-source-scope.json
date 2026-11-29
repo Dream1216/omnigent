@@ -72,12 +72,21 @@
       "changed_test_paths": [
         "tests/harnesses/codex_native/test_executor_backend.py"
       ]
+    },
+    "claude_containment_original_prompt_routing_fix": {
+      "continuation_authority_request_sha256": "54dc37820630b4093f8586581f36a02264f04f4fa312febd0b23f043cc9d0283",
+      "scope": "Necessary test-fixture repair for the required containment failure: route nested CLI by its exact original user text, preserving parent scripted replies and all real containment/completion assertions and original deadlines. Product runtime bytes and isolation are unchanged. Existing complete-upgrade necessary-repair authority applies; no new fixed-scope human approval is claimed.",
+      "prior_scope_sha256": "7d083c830bf5d056964e0f740af309c13e475f4ee8f76c501533044b8e189ccd",
+      "changed_runtime_paths": [],
+      "changed_test_paths": [
+        "tests/inner/test_claude_worker_containment.py"
+      ]
     }
   },
   "budgets": {
     "max_active_patches": 9,
-    "max_direct_upstream_files": 287,
-    "max_upstream_net_added_loc": 14954,
+    "max_direct_upstream_files": 288,
+    "max_upstream_net_added_loc": 14960,
     "min_isolated_custom_code_ratio": 0.85
   },
   "manifest_controls_sha256": {
@@ -979,6 +988,11 @@
       "path": "tests/inner/test_bwrap_sandbox.py",
       "bytes": 103943,
       "sha256": "76338d52ef632964b38a7d14fb93797f88493d6a10e9fdea336d9bc44924ba0c"
+    },
+    {
+      "path": "tests/inner/test_claude_worker_containment.py",
+      "bytes": 75075,
+      "sha256": "08eafafc4c330be24e6653428bca8575c17a5f8ad26949123d2c623b1df6c970"
     },
     {
       "path": "tests/inner/test_codex_native_executor.py",
