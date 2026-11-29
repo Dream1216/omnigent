@@ -451,11 +451,18 @@ async def test_bound_backend_preserves_parked_ask_deny_and_cancellation(
 
 
 @pytest.mark.parametrize(
-    ("mounts", "uid", "target", "restored", "error"),
+    ("mounts", "uid", "target", "restored", "error", "alias_names"),
     [
-        (["--tmpfs", "/", "--ro-bind", "/usr", "/usr"], 0, "/usr/lib", ["/lib", "/lib64"], None),
-        (["--ro-bind", "/", "/"], 0, "/usr/lib", [], None),
-        (["--tmpfs", "/"], 0, "/usr/lib", [], None),
+        (
+            ["--tmpfs", "/", "--ro-bind", "/usr", "/usr"],
+            0,
+            "/usr/lib",
+            ["/lib", "/lib64"],
+            None,
+            ("/lib", "/lib64"),
+        ),
+        (["--ro-bind", "/", "/"], 0, "/usr/lib", [], None, ("/lib", "/lib64")),
+        (["--tmpfs", "/"], 0, "/usr/lib", [], None, ("/lib", "/lib64")),
         (
             [
                 "--tmpfs",
@@ -471,6 +478,7 @@ async def test_bound_backend_preserves_parked_ask_deny_and_cancellation(
             "/usr/lib",
             ["/lib"],
             None,
+            ("/lib", "/lib64"),
         ),
         (
             ["--tmpfs", "/", "--ro-bind", "/usr", "/usr", "--tmpfs", "/lib64"],
@@ -478,6 +486,7 @@ async def test_bound_backend_preserves_parked_ask_deny_and_cancellation(
             "/usr/lib",
             ["/lib"],
             None,
+            ("/lib", "/lib64"),
         ),
         (
             [
@@ -494,18 +503,80 @@ async def test_bound_backend_preserves_parked_ask_deny_and_cancellation(
             "/usr/lib",
             ["/lib", "/lib64"],
             None,
+            ("/lib", "/lib64"),
         ),
-        (["--tmpfs", "/", "--ro-bind", "/usr", "/usr"], 10001, "/usr/lib", [], "Untrusted"),
-        (["--tmpfs", "/", "--ro-bind", "/usr", "/usr"], 0, "/home/private", [], "Unsupported"),
+        (
+            ["--tmpfs", "/", "--ro-bind", "/usr", "/usr"],
+            10001,
+            "/usr/lib",
+            [],
+            "Untrusted",
+            ("/lib", "/lib64"),
+        ),
+        (
+            ["--tmpfs", "/", "--ro-bind", "/usr", "/usr"],
+            0,
+            "/home/private",
+            [],
+            "Unsupported",
+            ("/lib", "/lib64"),
+        ),
+        (["--tmpfs", "/", "--ro-bind", "/usr", "/usr"], 0, "/usr/bin", ["/bin"], None, ("/bin",)),
+        (
+            ["--tmpfs", "/", "--ro-bind", "/usr", "/usr"],
+            0,
+            "/usr/sbin",
+            ["/sbin"],
+            None,
+            ("/sbin",),
+        ),
+        (
+            ["--tmpfs", "/", "--ro-bind", "/usr", "/usr"],
+            0,
+            "/usr/lib32",
+            ["/lib32"],
+            None,
+            ("/lib32",),
+        ),
+        (
+            ["--tmpfs", "/", "--ro-bind", "/usr", "/usr", "--ro-bind", "/dev/null", "/bin/sh"],
+            0,
+            "/usr/bin",
+            [],
+            None,
+            ("/bin",),
+        ),
+        (
+            ["--tmpfs", "/", "--ro-bind", "/usr", "/usr"],
+            0,
+            "/usr/lib",
+            [],
+            "Unsupported",
+            ("/bin",),
+        ),
+        (["--tmpfs", "/", "--ro-bind", "/usr", "/usr"], 0, "/usr/bin", [], None, ()),
+        (
+            ["--tmpfs", "/", "--ro-bind", "/usr", "/usr"],
+            0,
+            "/usr/bin",
+            ["/sbin"],
+            None,
+            ("/sbin",),
+        ),
     ],
 )
-def test_bwrap_preserves_trusted_library_aliases(
-    monkeypatch: pytest.MonkeyPatch, mounts, uid, target, restored, error
+def test_bwrap_preserves_trusted_system_aliases(
+    monkeypatch: pytest.MonkeyPatch, mounts, uid, target, restored, error, alias_names
 ) -> None:
-    aliases = {Path("/lib"), Path("/lib64")}
+    aliases = {Path(name) for name in alias_names}
+    managed = {Path(name) for name in ("/bin", "/sbin", "/lib", "/lib64", "/lib32")}
     original_symlink, original_stat = Path.is_symlink, Path.lstat
     original_resolve, original_readlink = Path.resolve, os.readlink
-    monkeypatch.setattr(Path, "is_symlink", lambda path: path in aliases or original_symlink(path))
+    monkeypatch.setattr(
+        Path,
+        "is_symlink",
+        lambda path: (path in aliases) if path in managed else original_symlink(path),
+    )
     monkeypatch.setattr(
         Path, "lstat", lambda path: Mock(st_uid=uid) if path in aliases else original_stat(path)
     )
@@ -519,7 +590,7 @@ def test_bwrap_preserves_trusted_library_aliases(
     monkeypatch.setattr(
         os,
         "readlink",
-        lambda path: "usr/lib" if Path(path) in aliases else original_readlink(path),
+        lambda path: target.lstrip("/") if Path(path) in aliases else original_readlink(path),
     )
     options = [
         "--unshare-user",
@@ -534,7 +605,9 @@ def test_bwrap_preserves_trusted_library_aliases(
         with pytest.raises(ValueError, match=error):
             required_bwrap_argv(Path("/usr/bin/bwrap"), options + command)
         return
-    expected_aliases = [value for name in restored for value in ("--symlink", "usr/lib", name)]
+    expected_aliases = [
+        value for name in restored for value in ("--symlink", target.lstrip("/"), name)
+    ]
     assert required_bwrap_argv(Path("/usr/bin/bwrap"), options + command) == [
         "/usr/bin/bwrap",
         "--unshare-uts",

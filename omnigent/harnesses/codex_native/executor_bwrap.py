@@ -8,8 +8,8 @@ from itertools import pairwise
 from pathlib import Path
 
 
-def _library_alias_args(options: list[str]) -> list[str]:
-    """Restore only existing system aliases into an already authorized library view."""
+def _system_alias_args(options: list[str]) -> list[str]:
+    """Restore original system aliases into their already authorized canonical views."""
     pairs = list(pairwise(options))
     mounts = list(zip(options, options[1:], options[2:], strict=False))
     if ("--tmpfs", "/") not in pairs or any(
@@ -23,7 +23,13 @@ def _library_alias_args(options: list[str]) -> list[str]:
         if option == "--ro-bind" and source == target and Path(target).is_absolute()
     ]
     result: list[str] = []
-    for name in ("/lib", "/lib64"):
+    for name, targets in (
+        ("/bin", {"/usr/bin"}),
+        ("/sbin", {"/usr/bin", "/usr/sbin"}),
+        ("/lib", {"/usr/lib"}),
+        ("/lib64", {"/usr/lib", "/usr/lib64"}),
+        ("/lib32", {"/usr/lib32"}),
+    ):
         alias = Path(name)
         if (
             any(Path(value).is_relative_to(alias) for value in options if value.startswith("/"))
@@ -31,10 +37,10 @@ def _library_alias_args(options: list[str]) -> list[str]:
         ):
             continue
         if alias.lstat().st_uid != 0:
-            raise ValueError("Untrusted system library alias")
+            raise ValueError("Untrusted system alias")
         target = alias.resolve(strict=True)
-        if target not in {Path("/usr/lib"), Path("/usr/lib64")}:
-            raise ValueError("Unsupported system library alias target")
+        if str(target) not in targets:
+            raise ValueError("Unsupported system alias target")
         if any(target.is_relative_to(root) for root in readonly):
             # A symlink shares the canonical view, including its later deny masks.
             # A second bind mount would instead bypass those masks.
@@ -60,7 +66,7 @@ def required_bwrap_argv(binary: Path, arguments: list[str]) -> list[str]:
     if "--share-net" in options or "--share-user" in options:
         raise ValueError("Native executor attempted to share a required namespace")
     missing = sorted(required.difference(options))
-    aliases = _library_alias_args(options)
+    aliases = _system_alias_args(options)
     return [
         str(binary),
         "--unshare-uts",
