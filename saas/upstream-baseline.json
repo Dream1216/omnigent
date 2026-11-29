@@ -148,8 +148,8 @@
   },
   "source_intrusion_budget": {
     "max_active_patches": 9,
-    "max_direct_upstream_files": 287,
-    "max_upstream_net_added_loc": 14929,
+    "max_direct_upstream_files": 288,
+    "max_upstream_net_added_loc": 14960,
     "min_isolated_custom_code_ratio": 0.85
   },
   "source_intrusion_budget_revision": {
@@ -1669,6 +1669,26 @@
       ],
       "changed_test_paths": [
         "tests/harnesses/codex_native/test_executor_backend.py"
+      ]
+    },
+    "native_cli_explicit_root_read_fix": {
+      "continuation_authority_request_sha256": "54dc37820630b4093f8586581f36a02264f04f4fa312febd0b23f043cc9d0283",
+      "scope": "Minimal correction of implicit-default versus explicit-deny handling found during authorized real native-tool acceptance. Retain the original server/client permission intersection, explicit denies, metadata protection, required sandbox, namespace and network constraints. Existing complete-upgrade necessary-repair authority applies; no new fixed-scope human approval is claimed.",
+      "prior_scope_sha256": "e240863fdef4e6498718b346e5066c3b9071e1cbddd63a9a37b3ea10bb0c5e4c",
+      "changed_runtime_paths": [
+        "omnigent/harnesses/codex_native/executor_policy.py"
+      ],
+      "changed_test_paths": [
+        "tests/harnesses/codex_native/test_executor_backend.py"
+      ]
+    },
+    "claude_containment_original_prompt_routing_fix": {
+      "continuation_authority_request_sha256": "54dc37820630b4093f8586581f36a02264f04f4fa312febd0b23f043cc9d0283",
+      "scope": "Necessary test-fixture repair for the required containment failure: route nested CLI by its exact original user text, preserving parent scripted replies and all real containment/completion assertions and original deadlines. Product runtime bytes and isolation are unchanged. Existing complete-upgrade necessary-repair authority applies; no new fixed-scope human approval is claimed.",
+      "prior_scope_sha256": "7d083c830bf5d056964e0f740af309c13e475f4ee8f76c501533044b8e189ccd",
+      "changed_runtime_paths": [],
+      "changed_test_paths": [
+        "tests/inner/test_claude_worker_containment.py"
       ]
     }
   }
