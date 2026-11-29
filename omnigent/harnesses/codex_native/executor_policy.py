@@ -203,7 +203,8 @@ class SessionExecutionPolicy:
             raw_entries = fs.get("entries")
             if not isinstance(raw_entries, list):
                 raise ValueError("Client filesystem entries are missing")
-            client_entries = {Path("/"): 0}
+            # Unmatched paths are already denied by _access; only merge explicit rules.
+            client_entries = {}
             for entry in raw_entries:
                 if not isinstance(entry, dict) or entry.get("access") not in _ACCESS:
                     raise ValueError("Invalid client filesystem entry")

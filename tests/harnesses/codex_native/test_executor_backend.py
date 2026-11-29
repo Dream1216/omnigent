@@ -1027,20 +1027,37 @@ def test_read_handle_retains_open_inode_and_observes_updates(tmp_path: Path) -> 
     assert not thread.is_alive() and not failures
 
 
-def test_normal_fixed_client_special_paths_keep_server_grants(tmp_path: Path, authority) -> None:
+@pytest.mark.parametrize(
+    ("root_accesses", "include_minimal", "system_readable"),
+    [
+        (("read",), False, True),
+        (("read",), True, True),
+        (("deny", "read"), False, False),
+        (("read", "deny"), False, False),
+        ((), False, False),
+    ],
+)
+def test_normal_fixed_client_special_paths_keep_server_grants(
+    tmp_path: Path, authority, root_accesses, include_minimal, system_readable
+) -> None:
     import sys
 
     bound, _ = authority
     entries = [
+        {"path": {"type": "special", "value": {"kind": "root"}}, "access": access}
+        for access in root_accesses
+    ] + [
         {"path": {"type": "special", "value": {"kind": kind}}, "access": access}
         for kind, access in [
-            ("root", "read"),
             ("project_roots", "write"),
             ("slash_tmp", "write"),
             ("tmpdir", "write"),
-            ("minimal", "read"),
         ]
     ]
+    if include_minimal:
+        entries.append(
+            {"path": {"type": "special", "value": {"kind": "minimal"}}, "access": "read"}
+        )
     client = {
         "permissions": {
             "type": "managed",
@@ -1056,6 +1073,13 @@ def test_normal_fixed_client_special_paths_keep_server_grants(tmp_path: Path, au
     )
     bound.check_path(context, bound.cwd / "allowed", write=True)
     assert context["permissions"]["network"] == "restricted"
+    assert (
+        any(
+            entry["path"].get("path") == "file:///usr" and entry["access"] == "read"
+            for entry in context["permissions"]["file_system"]["entries"]
+        )
+        is system_readable
+    )
     for path in (tmp_path / "outside", bound.cwd / ".git" / "config"):
         with pytest.raises(PermissionError):
             bound.check_path(context, path, write=True)
