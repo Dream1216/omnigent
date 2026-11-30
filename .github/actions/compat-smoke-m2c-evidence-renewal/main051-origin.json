@@ -1,0 +1,99 @@
+{
+  "artifacts": {
+    "oci": {
+      "bytes": 5445037397,
+      "id": 15324867166,
+      "name": "saas-oci-promotion-051abac9db176e6b89542a23108e04f7cc2df677",
+      "sha256": "75d842d7dfe6c47abebc0755c25eec6087094f109ecb219c8faa2cf0acd7ee8a"
+    },
+    "signed": {
+      "bytes": 4051856,
+      "id": 15325943938,
+      "name": "signed-release-candidate-051abac9db176e6b89542a23108e04f7cc2df677",
+      "sha256": "49d7c6eb6026082c6947b95df35ac16ebaedc776c3b81c457729816801b053f3"
+    }
+  },
+  "attempt": 1,
+  "images": {
+    "host": "sha256:2c6f065b453ea4acfd48f79ceb4d1963051d57a5636c8b47530f52cbc2e1c511",
+    "server": "sha256:26f79cad3fb4603e1b7744e20a0c59d30fa667e473a869793b302dc586a6bb45"
+  },
+  "manifest_sha256": "919b13b70e629238133af94f8b13542a17be41df8eeb516f60eb149585d5991a",
+  "original_environment_review": {
+    "approval_POST_count": 1,
+    "environment": "production-image",
+    "no_rules_bypassed": true,
+    "normal_approval_call_closed_sha256": "85f777fdff2855fec581b97fc760eec40347fa5322f927ba9db003706f62fab8",
+    "original_successful_formal_publisher_and_readback_retained": true,
+    "run": 46299358946
+  },
+  "original_main_ci": {
+    "compatibility": {
+      "attempt": 1,
+      "native_run_sha256": "82f5b5053c6488292b25248eb6ca7f4cf800617493c6450f4f032112233f04bc",
+      "run_id": 46286494285
+    },
+    "independent_expiry_declared": false,
+    "main_ci": {
+      "attempt": 1,
+      "native_run_sha256": "a0e37e28c1cd610966657e529b07762bce381a85bada74ac22aa4672a4d34148",
+      "run_id": 46286494289
+    },
+    "product_revision": "051abac9db176e6b89542a23108e04f7cc2df677",
+    "product_tree": "97732211febd828d9532b0bf9aa92e1ca5c6920c",
+    "required_gate": {
+      "app_id": 15368,
+      "conclusion": "success",
+      "id": 141426343201,
+      "native_check_sha256": "55e02d66c0f4f95fb393377a878e0b989e04a7f05898ef0ba8be2daa7961e50a"
+    },
+    "status": "PASS_ORIGINAL_NATIVE_CI_REUSED_NOT_REEXECUTED"
+  },
+  "platforms": {
+    "host-amd64": {
+      "config_digest": "sha256:f5d2cc95bfddbe5271b859fef80966205073f7518d375d9d3590adc64cb5acdb",
+      "manifest_digest": "sha256:ba7f64b685d64ab2932c6394740a2024975e34f81b9c5b311171194d82ca8f2f"
+    },
+    "host-arm64": {
+      "config_digest": "sha256:446c5fb4fa0bec496894d86b0fbb596436872c428c394adc91e092928b0aaaff",
+      "manifest_digest": "sha256:0dbdfde164436cf7d231e21424e5ba7b5bee3c893f92ea7dd1ac550c9577a49e"
+    },
+    "server-amd64": {
+      "config_digest": "sha256:38ac3f90395749d4465e927b8b1980ba5d05a47d2aaa26bffba7530261cee60b",
+      "manifest_digest": "sha256:5921edfad9907e417331253d7cfa183bdd1d13803c9dddd238a8c7d8bcb24bde"
+    },
+    "server-arm64": {
+      "config_digest": "sha256:57003f021f7472c7aa93735f9c7335fbeeb4a4c933d84c95c9ced6998401035c",
+      "manifest_digest": "sha256:bc824fe48749d4a41cec86f64468e38bc0439b80cb3849d00f74925d8cd844af"
+    }
+  },
+  "product_revision": "051abac9db176e6b89542a23108e04f7cc2df677",
+  "product_tree": "97732211febd828d9532b0bf9aa92e1ca5c6920c",
+  "publisher_required_job_names": {
+    "141460650473": "publish-signed",
+    "141467767244": "verify-published-source"
+  },
+  "rebuilt": false,
+  "repository": "Dream1216/omnigent",
+  "required_jobs": [
+    141460650473,
+    141467767244
+  ],
+  "run_id": 46299358946,
+  "schema_version": 1,
+  "source_date_epoch": 1795971190,
+  "source_producer": {
+    "attempt": 1,
+    "event": "push",
+    "required_jobs": {
+      "141420200748": "source-context",
+      "141420349183": "verify-production-migration-replay (postgres:16.14-bookworm@sha256:64154d0babcb1741988719e703419a...",
+      "141420349197": "verify-production-migration-replay (postgres:18.6-trixie@sha256:4ef4dbc939d61acea57712655ddb4b4ab...",
+      "141420349253": "verify-candidate-preflight",
+      "141421830857": "build-candidate"
+    },
+    "run_id": 46286494175
+  },
+  "source_qualification_sha256": "0fec77c9c5740ac4ab3e8c91c47ae68cfff568800cca387e2e657a6c86889f58",
+  "workflow": ".github/workflows/saas-image-candidate.yml"
+}

@@ -95,9 +95,18 @@ _FIXED_RELEASES = {
         ".github/workflows/saas-m-current-evidence-renewal.yml",
         "same_signed_Mainfc12_current_scan_evidence",
     ),
+    "main051": FixedRelease(
+        "051abac9db176e6b89542a23108e04f7cc2df677",
+        "97732211febd828d9532b0bf9aa92e1ca5c6920c",
+        46299358946,
+        ORIGIN_FILE.with_name("main051-origin.json"),
+        ".github/workflows/saas-m-current-evidence-renewal.yml",
+        "same_signed_Main051_current_scan_evidence",
+    ),
 }
 
 _CROSS_RUN_ORIGIN_SHA256 = {
+    46299358946: "8197570d96734df39b278286e1816a1207740af7844355b82a36efdbe0171d42",
     45084871705: "344b3d6ef4ca5020f58d0a019bb3edf41c5372124a4ea194f9d35cad2b08159c",
     44858828179: "9d282a079cfff8fc158d9f98ebda39d1a49212b3972b6abd2e90ce4586997296",
     44986918796: "6f8086f5bf99e68c0e4e38524a8dea70de0823d07f767df59652e4338ba2e1b9",
@@ -170,6 +179,34 @@ def instant(value: str) -> datetime:
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     require(parsed.utcoffset() == timedelta(0), "UTC timestamp required")
     return parsed
+
+
+def original_main_ci_expiry(value: dict) -> datetime | None:
+    """Keep declared CI bounds; only fixed Main051 has no independently declared bound."""
+    if "original_main_ci" not in value:
+        # The historical M2c origin keeps its original contract.
+        return None
+    ci = value["original_main_ci"]
+    require(isinstance(ci, dict), "original Main CI evidence must be an object")
+    if "expires_at" in ci:
+        require(isinstance(ci["expires_at"], str), "declared Main CI expiry must be UTC")
+        return instant(ci["expires_at"])
+    profile = _FIXED_RELEASES["main051"]
+    require(
+        profile.product == PRODUCT
+        and profile.tree == _FIXED_TREE
+        and profile.run == _FIXED_RUN
+        and value["product_revision"] == profile.product
+        and value["product_tree"] == profile.tree
+        and value["run_id"] == profile.run
+        and ci.get("independent_expiry_declared") is False
+        and hashlib.sha256(
+            json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        == _CROSS_RUN_ORIGIN_SHA256[profile.run],
+        "only canonical fixed Main051 may omit an independently undeclared CI expiry",
+    )
+    return None
 
 
 def verify_origin(
@@ -361,8 +398,9 @@ def qualify(
     require("temporary_database_age" not in qualified, "normal24 only")
     built = instant(summary["database_built_at"])
     expiry = min(built + timedelta(hours=24), checked + timedelta(hours=24))
-    if "original_main_ci" in value:
-        expiry = min(expiry, instant(value["original_main_ci"]["expires_at"]))
+    ci_expiry = original_main_ci_expiry(value)
+    if ci_expiry is not None:
+        expiry = min(expiry, ci_expiry)
     require(
         latest["status"] == "active"
         and instant(latest["built"]) == built
@@ -439,9 +477,10 @@ def verify_current(payload: dict, scans: Path, *, policy: str, run: str, attempt
         <= instant(payload["database_built_at"]) + timedelta(hours=24),
         "current signed evidence identity or hard expiry differs",
     )
-    if "original_main_ci" in value:
+    ci_expiry = original_main_ci_expiry(value)
+    if ci_expiry is not None:
         require(
-            instant(payload["expires_at"]) <= instant(value["original_main_ci"]["expires_at"]),
+            instant(payload["expires_at"]) <= ci_expiry,
             "new security evidence cannot renew original Main CI",
         )
     manifest = read_json(scans / MANIFEST_NAME)

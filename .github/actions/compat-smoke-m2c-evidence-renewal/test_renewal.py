@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import json
 import shutil
@@ -80,7 +81,8 @@ def native_origin(_fixed_release):
                 "workflow_run": {"id": value["run_id"], "head_sha": renewal.PRODUCT},
             }
             for role, row in value["artifacts"].items()
-            if _fixed_release not in {"main2f06", "main776", "mainfc12"} or role == "signed"
+            if _fixed_release not in {"main2f06", "main776", "mainfc12", "main051"}
+            or role == "signed"
         ]
     }
     native = {
@@ -89,7 +91,7 @@ def native_origin(_fixed_release):
         "artifacts": artifacts,
         "tree": {"sha": renewal.PRODUCT, "tree": {"sha": value["product_tree"]}},
     }
-    if _fixed_release in {"main2f06", "main776", "mainfc12"}:
+    if _fixed_release in {"main2f06", "main776", "mainfc12", "main051"}:
         producer = value["source_producer"]
         source_run = {**run, "id": producer["run_id"], "event": "push"}
         native["source"] = {
@@ -391,7 +393,7 @@ def test_protected_workflow_signs_only_new_evidence_for_its_fixed_origin(_fixed_
             "required": True,
             "type": "choice",
             "default": "main4cb",
-            "options": ["main4cb", "main2f06", "main776", "mainfc12"],
+            "options": ["main4cb", "main2f06", "main776", "mainfc12", "main051"],
         }
         assert workflow["env"]["RELEASE"] == "${{ inputs.release || 'main4cb' }}"
         selector = commands[commands.index('case "$RELEASE" in') : commands.index("\nesac") + 6]
@@ -428,3 +430,116 @@ def test_protected_workflow_signs_only_new_evidence_for_its_fixed_origin(_fixed_
     if _fixed_release != "m2c":
         assert commands.count('--release "$RELEASE"') == 4
         assert verification.count('--release "$RELEASE"') == 1
+
+
+@pytest.fixture
+def main051_ci_without_declared_expiry(monkeypatch):
+    # Isolate the expiry contract from OCI fixtures and all native/API calls.
+    for name in (
+        "PRODUCT",
+        "_FIXED_TREE",
+        "_FIXED_RUN",
+        "ORIGIN_FILE",
+        "WORKFLOW",
+        "_EVIDENCE_KIND",
+    ):
+        monkeypatch.setattr(renewal, name, getattr(renewal, name))
+    renewal.select_release("main051")
+    value = {
+        "product_revision": renewal.PRODUCT,
+        "product_tree": renewal._FIXED_TREE,
+        "run_id": renewal._FIXED_RUN,
+        "original_main_ci": {"independent_expiry_declared": False},
+    }
+    # A small synthetic canonical origin exercises only the internal expiry helper.
+    # Production origin() still validates its full exact immutable schema and hash.
+    pin = hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    monkeypatch.setattr(
+        renewal,
+        "_CROSS_RUN_ORIGIN_SHA256",
+        {**renewal._CROSS_RUN_ORIGIN_SHA256, renewal._FIXED_RUN: pin},
+    )
+    return value
+
+
+def test_main051_undeclared_ci_expiry_does_not_invent_a_timestamp(
+    main051_ci_without_declared_expiry,
+):
+    assert renewal.original_main_ci_expiry(main051_ci_without_declared_expiry) is None
+
+
+@pytest.mark.parametrize("fault", ["product", "tree", "run", "declaration", "canonical"])
+def test_main051_no_ci_expiry_branch_rejects_other_evidence(
+    main051_ci_without_declared_expiry, fault
+):
+    value = copy.deepcopy(main051_ci_without_declared_expiry)
+    if fault == "product":
+        value["product_revision"] = POLICY
+    elif fault == "tree":
+        value["product_tree"] = POLICY
+    elif fault == "run":
+        value["run_id"] += 1
+    elif fault == "declaration":
+        value["original_main_ci"]["independent_expiry_declared"] = True
+    else:
+        value["original_main_ci"]["unregistered_field"] = True
+    with pytest.raises(ValueError):
+        renewal.original_main_ci_expiry(value)
+
+
+@pytest.mark.usefixtures("main051_ci_without_declared_expiry")
+@pytest.mark.parametrize("release", ["main4cb", "main2f06", "main776", "mainfc12"])
+def test_main051_exception_does_not_allow_old_profile_missing_expiry(
+    release,
+):
+    renewal.select_release(release)
+    value = copy.deepcopy(renewal.origin())
+    del value["original_main_ci"]["expires_at"]
+    value["original_main_ci"]["independent_expiry_declared"] = False
+    with pytest.raises(ValueError):
+        renewal.original_main_ci_expiry(value)
+
+
+def test_main051_does_not_accept_null_as_an_undeclared_expiry(main051_ci_without_declared_expiry):
+    value = copy.deepcopy(main051_ci_without_declared_expiry)
+    value["original_main_ci"]["expires_at"] = None
+    with pytest.raises(ValueError):
+        renewal.original_main_ci_expiry(value)
+
+
+@pytest.mark.usefixtures("main051_ci_without_declared_expiry")
+def test_main051_workflow_selects_exact_registered_source():
+    workflow = yaml.safe_load(Path(renewal.WORKFLOW).read_text())
+    commands = "\n".join(
+        step.get("run", "") for step in workflow["jobs"]["sign-current-evidence"]["steps"]
+    )
+    selector = commands[commands.index('case "$RELEASE" in') : commands.index("\nesac") + 6]
+    selected = subprocess.run(
+        ["bash", "-c", selector + '\nprintf "%s\\n%s\\n" "$product" "$origin"'],
+        env={"RELEASE": "main051"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert selected.stdout.splitlines() == [renewal.PRODUCT, renewal.ORIGIN_FILE.as_posix()]
+
+
+@pytest.mark.parametrize("_fixed_release", ["main051"], indirect=True)
+def test_main051_actual_native_origin_keeps_its_original_ci_without_new_expiry(native_origin):
+    renewal.verify_origin(**native_origin)
+    value = renewal.origin()
+    assert value["original_main_ci"]["independent_expiry_declared"] is False
+    assert "expires_at" not in value["original_main_ci"]
+    assert renewal.original_main_ci_expiry(value) is None
+    assert value["product_revision"] == "051abac9db176e6b89542a23108e04f7cc2df677"
+
+
+@pytest.mark.parametrize("_fixed_release", ["main051"], indirect=True)
+def test_main051_origin_cannot_invent_an_independent_ci_expiry(_fixed_release, monkeypatch):
+    value = copy.deepcopy(renewal.origin())
+    value["original_main_ci"]["expires_at"] = "2099-01-01T00:00:00Z"
+    monkeypatch.setattr(renewal, "read_json", lambda _: value)
+    with pytest.raises(ValueError):
+        renewal.origin()
